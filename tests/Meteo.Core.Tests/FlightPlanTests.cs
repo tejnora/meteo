@@ -41,6 +41,25 @@ public class FlightPlanTests
         Assert.Equal(0, LayerBuilder.FlightQualityAt(Fields(ceiling: float.NaN), 0, 400));
     }
 
+    [Fact]
+    public void ExpectedClimbIsBelowWStarAndMonotonic()
+    {
+        Assert.Equal(0, LayerBuilder.ExpectedClimb(0));
+        Assert.InRange(LayerBuilder.ExpectedClimb(1.0f), 1.0f, 1.1f);
+        Assert.InRange(LayerBuilder.ExpectedClimb(2.5f), 1.7f, 1.9f);
+        Assert.True(LayerBuilder.ExpectedClimb(2.2f) > LayerBuilder.ExpectedClimb(1.6f));
+    }
+
+    [Fact]
+    public void ThermalEndIgnoresOverdevelopmentButStopsAtStorms()
+    {
+        var hours = new[] { (12, Fields()), (14, Fields(overdev: 0.9f)), (16, Fields(overdev: 0.9f)), (17, Fields(wstar: 0.5f)) };
+        Assert.Equal(16, ThermalModel.ThermalEnd(hours)[0]);
+
+        var storm = new[] { (12, Fields()), (14, Fields(storm: 0.9f)), (16, Fields(storm: 0.9f)) };
+        Assert.Equal(12, ThermalModel.ThermalEnd(storm)[0]);
+    }
+
     [Theory]
     [InlineData(1f, 0f, 0f, SymbolKind.Cumulus)]
     [InlineData(1f, 0.7f, 0f, SymbolKind.Stratocumulus)]

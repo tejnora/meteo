@@ -103,7 +103,7 @@ public sealed class ForecastService : IDisposable
                     return _layers.BuildSolarDaily(kwh, _thermal.Value.Grid, $"{day:dddd d. M. yyyy} · se započtením oblačnosti a sklonu svahů");
                 }
                 var end = Physics.ThermalModel.ThermalEnd(hours.Select(h => (h, GetThermal(GetHour(day, h)!))));
-                return _layers.BuildThermalEnd(end, _thermal.Value.Grid, $"{day:dddd d. M. yyyy} · W* ≥ 1 m/s, nízké riziko přerůstání");
+                return _layers.BuildThermalEnd(end, _thermal.Value.Grid, $"{day:dddd d. M. yyyy} · W* ≥ 1 m/s, bez bouřek v modelu");
             });
         }
 
@@ -221,7 +221,9 @@ public sealed class ForecastService : IDisposable
     {
         float q = LayerBuilder.FlightQualityAt(f, k, elev);
         string quality = q >= 2.2f ? "výborná termika" : q >= 1.6f ? "dobrá termika" : q >= 1.0f ? "slabá termika" : "bez použitelné termiky";
-        var parts = new List<string> { quality, common };
+        var parts = new List<string> { quality };
+        if (q >= 1.0f) parts.Add($"stoupání ~{LayerBuilder.ExpectedClimb(q):0.0} m/s");
+        parts.Add(common);
         if (f.CumulusCover.Length > k && float.IsFinite(f.CloudBase[k]))
         {
             float cc = f.CumulusCover[k];

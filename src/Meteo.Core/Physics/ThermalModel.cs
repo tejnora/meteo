@@ -216,7 +216,6 @@ public sealed class ThermalModel
         };
     }
 
-    /// <summary>Last local hour with usable thermals (W* ≥ threshold and low overdevelopment risk); NaN = none that day.</summary>
     /// <summary>
     /// Daily solar energy reaching the terrain (kWh/m²): sum of step means × step length. With the default daytime
     /// hours 08–19 the steps cover 07:00–19:00 (each value is the mean of the preceding step).
@@ -233,6 +232,14 @@ public sealed class ThermalModel
         return sum ?? Array.Empty<float>();
     }
 
+    /// <summary>Storm index from which the model has thunderstorms at the place – the thermals there are over.</summary>
+    public const float StormEndThreshold = 0.85f;
+
+    /// <summary>
+    /// Last local hour with usable thermals (W* ≥ threshold and no thunderstorms in the model); NaN = none that day.
+    /// The overdevelopment index is deliberately not used: in the validation (12 days, May–Aug 2026) climbs at
+    /// overdevelopment ≥ 60 % were not weaker (median 1.75 m/s) and it ended the thermals hours too early (20. 6.).
+    /// </summary>
     public static float[] ThermalEnd(IEnumerable<(int LocalHour, ThermalFields Fields)> hours, float minWStar = 1.0f)
     {
         float[]? end = null;
@@ -240,7 +247,7 @@ public sealed class ThermalModel
         {
             end ??= Fill(f.WStar.Length, float.NaN);
             for (int k = 0; k < end.Length; k++)
-                if (f.WStar[k] >= minWStar && f.Overdevelopment[k] < 0.6f) end[k] = hr;
+                if (f.WStar[k] >= minWStar && !(f.Storm.Length > k && f.Storm[k] >= StormEndThreshold)) end[k] = hr;
         }
         return end ?? Array.Empty<float>();
     }

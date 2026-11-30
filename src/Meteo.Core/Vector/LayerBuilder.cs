@@ -169,6 +169,8 @@ public sealed class LayerBuilder
     /// Thermal quality score (m/s) of the planning view: W* reduced where the usable height above the terrain is low
     /// (&lt; 800 m), in the lee and where cumulus spread out and shade the ground. 0 where there are no usable thermals.
     /// Overdevelopment is not included – it is shown by symbols and an outline (validation: frequent false alarms).
+    /// Validation (12 days, 1531 thermals): the low-ceiling penalty matches the data (fitted 0.59 m/s); spreading showed
+    /// no measurable effect, so its penalty is small (0.3); lee is kept (too few thermals in the lee to judge).
     /// </summary>
     public static float[] FlightQuality(Physics.ThermalFields f, float[] elevation)
     {
@@ -184,9 +186,16 @@ public sealed class LayerBuilder
         if (!float.IsFinite(w) || !float.IsFinite(ceil) || !float.IsFinite(elevation)) return 0;
         float pen = 0.6f * Math.Clamp((800f - (ceil - elevation)) / 500f, 0f, 1f)
                   + 1.0f * Math.Clamp((f.Lee[k] - 0.25f) / 0.5f, 0f, 1f)
-                  + 0.7f * Math.Clamp((f.Spreading[k] - 0.4f) / 0.4f, 0f, 1f);
+                  + 0.3f * Math.Clamp((f.Spreading[k] - 0.4f) / 0.4f, 0f, 1f);
         return Math.Max(0, w - pen);
     }
+
+    /// <summary>
+    /// Expected average climb of a glider (m/s) for a quality score – fitted on 12 validation days (hourly medians
+    /// of IGC climbs vs forecast, May–Aug 2026; leave-one-day-out MAE 0.33 m/s). The vario climb is lower than W*
+    /// (glider sink, thermal edges) and the spread between days is smaller than W* suggests.
+    /// </summary>
+    public static float ExpectedClimb(float quality) => quality > 0 ? 0.51f * quality + 0.56f : 0;
 
     /// <summary>Combined planning view: thermal quality, cloud symbols, overdevelopment and convergence outlines.</summary>
     public VectorLayer BuildFlightPlan(Physics.ThermalFields f, float[] elevation, string subtitle)
