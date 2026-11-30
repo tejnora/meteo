@@ -1,16 +1,33 @@
 // Web API of the glider forecast: serves the forecast of Meteo.Core as vector layers (GeoJSON, WGS84) to the React client.
-// Reads are queries, the forecast update is a command (see Cqrs/). Public read-only access; the manual update endpoint
-// is enabled only when Admin:UpdateKey is configured.
+// Reads are queries, changes are commands (see Cqrs/). The forecast is public and read-only; /admin (cookie login)
+// manages users, the update schedule and manual updates (see Admin/).
 using System.Globalization;
 using System.IO.Compression;
+using Meteo.Api.Admin;
+using Meteo.Api.Aerodromes;
 using Meteo.Api.Cqrs;
 using Meteo.Api.Forecast;
-using Meteo.Api.Forecast.Commands;
 using Meteo.Api.Forecast.Queries;
+using Meteo.Api.Storage;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.ResponseCompression;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// all persistent server data (forecast, users, schedule, history, cookie keys) in one BTDB database
+builder.Services.AddSingleton(sp =>
+{
+    var db = MeteoDb.FromConfiguration(builder.Configuration);
+    LegacyImport.Run(db, builder.Configuration, sp.GetRequiredService<ILoggerFactory>().CreateLogger("Meteo.Storage"));
+    return db;
+});
+builder.Services.AddSingleton<BtdbForecastStore>();
+builder.Services.AddDataProtection().SetApplicationName("Meteo");
+builder.Services.AddOptions<KeyManagementOptions>().Configure<MeteoDb>((o, db) => o.XmlRepository = new BtdbXmlRepository(db));
+builder.Services.AddAdmin();
+builder.Services.AddSingleton<AerodromeImporter>();
+builder.Services.AddHostedService<AerodromeImportWorker>();
 builder.Services.AddSingleton<ForecastHost>();
 builder.Services.AddHostedService<ForecastUpdateWorker>();
 builder.Services.AddCqrs(typeof(Program).Assembly);
@@ -30,6 +47,9 @@ var app = builder.Build();
 app.UseResponseCompression();
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
 
 var api = app.MapGroup("/api");
 
@@ -63,16 +83,22 @@ api.MapGet("/point", async (string layer, string day, int hour, double lat, doub
     return Results.Ok(await d.QueryAsync(new DescribePointQuery(kind, date, hour, lat, lon), ct));
 });
 
-api.MapPost("/forecast/update", (HttpContext http, IDispatcher d, IConfiguration config, IHostApplicationLifetime life) =>
+// aerodromes of the Czech AIP (imported in the administration / every AIRAC cycle)
+api.MapGet("/aerodromes", async (IDispatcher d, AerodromeImporter importer, HttpContext http, CancellationToken ct) =>
 {
-    var key = config["Admin:UpdateKey"];
-    if (string.IsNullOrEmpty(key)) return Results.NotFound();
-    if (http.Request.Headers["X-Admin-Key"] != key) return Results.Unauthorized();
-    // runs in the background; progress is reported by GET /api/forecast
-    _ = d.SendAsync(new UpdateForecastCommand(), life.ApplicationStopping);
-    return Results.Accepted("/api/forecast");
+    // revalidated on every load (ETag = time of the import): a new import shows at once, unchanged data cost a 304
+    var state = importer.State;
+    var etag = $"\"{state.ImportedUtc?.Ticks ?? 0}-{state.Count}\"";
+    http.Response.Headers.CacheControl = "no-cache";
+    http.Response.Headers.ETag = etag;
+    if (http.Request.Headers.IfNoneMatch == etag) return Results.StatusCode(StatusCodes.Status304NotModified);
+    return Results.Bytes(await d.QueryAsync(new GetAerodromesQuery(), ct), "application/geo+json");
 });
 
+app.MapAdmin();
+
+// unknown API paths are 404, everything else is the single-page client (/, /admin, …)
+app.MapFallback("/api/{**rest}", () => Results.NotFound());
 app.MapFallbackToFile("index.html");
 app.Run();
 

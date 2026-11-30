@@ -64,23 +64,25 @@ public class DispatcherTests
     }
 }
 
-/// <summary>The API over an empty forecast cache, with the automatic update switched off (no DWD download).</summary>
+/// <summary>The API over an empty database, with the automatic update switched off (no DWD download).</summary>
 public class EndpointTests : IClassFixture<EndpointTests.Factory>
 {
     public sealed class Factory : WebApplicationFactory<Program>
     {
-        public string CacheDir { get; } = Directory.CreateTempSubdirectory("meteo-api-test").FullName;
+        public string DbDir { get; } = Directory.CreateTempSubdirectory("meteo-api-test").FullName;
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseSetting("Forecast:AutoUpdate", "false");
-            builder.UseSetting("Forecast:CacheDirectory", CacheDir);
+            builder.UseSetting("Storage:DataDirectory", DbDir);
+            builder.UseSetting("Storage:ImportLegacy", "false"); // never touch the developer's real data
+            builder.UseSetting("Aerodromes:AutoImport", "false"); // no network in tests
         }
 
         protected override void Dispose(bool disposing)
         {
             base.Dispose(disposing);
-            try { Directory.Delete(CacheDir, true); } catch (IOException) { }
+            try { Directory.Delete(DbDir, true); } catch (IOException) { }
         }
     }
 
@@ -124,6 +126,18 @@ public class EndpointTests : IClassFixture<EndpointTests.Factory>
     }
 
     [Fact]
-    public async Task ManualUpdateIsDisabledWithoutAdminKey() =>
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/forecast/update", null)).StatusCode);
+    public async Task AerodromesAreRevalidatedWithETag()
+    {
+        var first = await _client.GetAsync("/api/aerodromes");
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal("no-cache", first.Headers.CacheControl!.ToString());
+        var etag = first.Headers.ETag!;
+        var again = new HttpRequestMessage(HttpMethod.Get, "/api/aerodromes");
+        again.Headers.IfNoneMatch.Add(etag);
+        Assert.Equal(HttpStatusCode.NotModified, (await _client.SendAsync(again)).StatusCode);
+    }
+
+    [Fact]
+    public async Task UnknownApiPathIsNotFound() =>
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/api/forecast/update")).StatusCode);
 }

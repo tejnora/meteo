@@ -9,6 +9,7 @@ import { cssColor, MAP_BACKGROUND } from './colors';
 import { hatchId, hatchImage } from './hatch';
 import { buildSymbolImages, symbolIcon, SYMBOL_ORDER } from './symbols';
 import { thinSymbols, windArrows } from './geometry';
+import { AERODROME_COLORS, buildAerodromeImages, labelImage, type AerodromeCategory, type AerodromeProps } from './aerodromes';
 
 // Everything is vector: relief, borders, forecast polygons and lines come as GeoJSON and are drawn by WebGL;
 // wind arrows are line geometry recomputed on zoom. Only cloud symbols and hatch tiles are images (rendered from SVG /
@@ -23,7 +24,11 @@ export interface ForecastMapProps {
   showRelief: boolean;
   showBorders: boolean;
   showArrows: boolean;
-  onPointer: (pos: LngLat | null) => void;
+  /** Aerodromes of the AIP (GeoJSON points), shown over every forecast layer. */
+  aerodromes: FeatureCollection | null;
+  showAerodromes: boolean;
+  /** Cursor position and the aerodrome under it (if any). */
+  onPointer: (pos: LngLat | null, aerodrome: AerodromeProps | null) => void;
 }
 
 setWorkerUrl(workerUrl);
@@ -71,6 +76,7 @@ const STYLE: StyleSpecification = {
     borders: { type: 'geojson', data: EMPTY },
     arrows: { type: 'geojson', data: EMPTY },
     symbols: { type: 'geojson', data: EMPTY },
+    aerodromes: { type: 'geojson', data: EMPTY },
   },
   layers: [
     { id: 'background', type: 'background', paint: { 'background-color': MAP_BACKGROUND } },
@@ -144,6 +150,27 @@ const STYLE: StyleSpecification = {
         'symbol-sort-key': ['get', 'order'],
       },
     },
+    // aerodromes on top: ring with the runway bar turned to its true bearing (rotates with the map)
+    {
+      id: 'aerodrome', type: 'symbol', source: 'aerodromes',
+      layout: {
+        'icon-image': ['case', ['has', 'heading'], ['concat', 'ad-', ['get', 'category']], ['concat', 'ad-', ['get', 'category'], '-round']],
+        'icon-rotate': ['coalesce', ['get', 'heading'], 0],
+        'icon-rotation-alignment': 'map',
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 6, 0.7, 9, 0.95, 12, 1.15],
+      },
+    },
+    {
+      id: 'aerodrome-label', type: 'symbol', source: 'aerodromes', minzoom: 7.6,
+      layout: {
+        'icon-image': ['concat', 'lbl-', ['get', 'icao']],
+        'icon-anchor': 'top',
+        'icon-offset': [0, 9],
+        'icon-allow-overlap': false, // labels give way to each other when zoomed out
+      },
+    },
   ],
 };
 
@@ -151,7 +178,9 @@ function setData(map: MlMap, source: string, data: FeatureCollection) {
   (map.getSource(source) as GeoJSONSource | undefined)?.setData(data);
 }
 
-export default function ForecastMap({ baseMap, layer, bounds, innerBounds, showRelief, showBorders, showArrows, onPointer }: ForecastMapProps) {
+export default function ForecastMap({
+  baseMap, layer, bounds, innerBounds, showRelief, showBorders, showArrows, aerodromes, showAerodromes, onPointer,
+}: ForecastMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
   const [ready, setReady] = useState(false);
@@ -170,7 +199,7 @@ export default function ForecastMap({ baseMap, layer, bounds, innerBounds, showR
       dragRotate: false,
       pitchWithRotate: false,
       renderWorldCopies: false,
-      attributionControl: { compact: true, customAttribution: 'Data: Deutscher Wetterdienst (ICON) · Reliéf: Copernicus GLO-90 DEM · Hranice: Natural Earth' },
+      attributionControl: { compact: true, customAttribution: 'Data: Deutscher Wetterdienst (ICON) · Letiště: AIP ČR, ŘLP ČR · Reliéf: Copernicus GLO-90 DEM · Hranice: Natural Earth' },
     });
     map.touchZoomRotate.disableRotation();
     map.keyboard.disable(); // ←/→ change the hour (App), the map must not pan with them
@@ -178,7 +207,8 @@ export default function ForecastMap({ baseMap, layer, bounds, innerBounds, showR
     (window as unknown as { __meteoMap?: MlMap }).__meteoMap = map; // for debugging from the browser console
 
     map.on('load', async () => {
-      for (const { id, data } of await buildSymbolImages(PIXEL_RATIO)) if (!map.hasImage(id)) map.addImage(id, data, { pixelRatio: PIXEL_RATIO });
+      for (const { id, data } of [...(await buildSymbolImages(PIXEL_RATIO)), ...(await buildAerodromeImages(PIXEL_RATIO))])
+        if (!map.hasImage(id)) map.addImage(id, data, { pixelRatio: PIXEL_RATIO });
       setReady(true);
     });
     // hatch tiles are created on demand when a layer needs them
@@ -187,8 +217,21 @@ export default function ForecastMap({ baseMap, layer, bounds, innerBounds, showR
       if (kind === 'hatch' && !map.hasImage(id))
         map.addImage(id, hatchImage(color, Number(spacing), dir === 'b', PIXEL_RATIO), { pixelRatio: PIXEL_RATIO });
     });
-    map.on('mousemove', (e) => onPointerRef.current(e.lngLat));
-    map.on('mouseout', () => onPointerRef.current(null));
+    // aerodrome under the cursor (within a few pixels): details in the readout, click opens its AIP page
+    const aerodromeAt = (p: { x: number; y: number }) =>
+      map.getLayer('aerodrome') && map.getLayoutProperty('aerodrome', 'visibility') !== 'none'
+        ? (map.queryRenderedFeatures([[p.x - 9, p.y - 9], [p.x + 9, p.y + 9]], { layers: ['aerodrome'] })[0]?.properties as AerodromeProps | undefined) ?? null
+        : null;
+    map.on('mousemove', (e) => {
+      const ad = aerodromeAt(e.point);
+      map.getCanvas().style.cursor = ad ? 'pointer' : '';
+      onPointerRef.current(e.lngLat, ad);
+    });
+    map.on('mouseout', () => onPointerRef.current(null, null));
+    map.on('click', (e) => {
+      const ad = aerodromeAt(e.point);
+      if (ad?.url) window.open(ad.url, '_blank', 'noopener');
+    });
     // arrows and symbol density depend on the zoom
     map.on('zoomend', () => {
       const l = layerRef.current;
@@ -239,6 +282,19 @@ export default function ForecastMap({ baseMap, layer, bounds, innerBounds, showR
     map.setPaintProperty('meteo-outline', 'line-opacity', a);
   }, [layer, ready]);
 
+  // ---- aerodromes ----
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !aerodromes) return;
+    for (const f of aerodromes.features) {
+      const a = f.properties as AerodromeProps;
+      const id = `lbl-${a.icao}`;
+      if (!map.hasImage(id))
+        map.addImage(id, labelImage(a.icao, a.name, AERODROME_COLORS[a.category as AerodromeCategory] ?? '#333', PIXEL_RATIO), { pixelRatio: PIXEL_RATIO });
+    }
+    setData(map, 'aerodromes', aerodromes);
+  }, [aerodromes, ready]);
+
   // ---- display toggles ----
   useEffect(() => {
     const map = mapRef.current;
@@ -251,7 +307,9 @@ export default function ForecastMap({ baseMap, layer, bounds, innerBounds, showR
     vis('border-halo', showBorders);
     vis('arrow', showArrows);
     vis('arrow-halo', showArrows);
-  }, [showRelief, showBorders, showArrows, ready]);
+    vis('aerodrome', showAerodromes);
+    vis('aerodrome-label', showAerodromes);
+  }, [showRelief, showBorders, showArrows, showAerodromes, ready]);
 
   return <div ref={container} style={{ position: 'absolute', inset: 0 }} />;
 }

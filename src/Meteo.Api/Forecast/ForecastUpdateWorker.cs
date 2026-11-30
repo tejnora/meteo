@@ -1,37 +1,72 @@
+using Meteo.Api.Admin;
 using Meteo.Api.Cqrs;
 using Meteo.Api.Forecast.Commands;
 
 namespace Meteo.Api.Forecast;
 
 /// <summary>
-/// Loads the cached forecast at start-up and keeps it fresh: whenever the forecast is older than
-/// <c>Forecast:UpdateIntervalHours</c> (default 3 h – ICON-D2 runs every 3 h) it sends <see cref="UpdateForecastCommand"/>.
-/// After a failure (DWD unreachable, run not complete yet) it retries after <c>Forecast:RetryMinutes</c>.
+/// Loads the cached forecast at start-up and runs <see cref="UpdateForecastCommand"/> at the times of the schedule set in
+/// the administration (local time). A slot missed while the server was down is caught up at once; after a failure
+/// (DWD unreachable, run not complete yet) it retries after <c>Forecast:RetryMinutes</c>, unless the next slot comes first.
+/// <c>Forecast:AutoUpdate = false</c> (Development) switches automatic updates off; manual updates still work.
 /// </summary>
-internal sealed class ForecastUpdateWorker(ForecastHost host, IServiceScopeFactory scopes, IConfiguration config, ILogger<ForecastUpdateWorker> log)
+internal sealed class ForecastUpdateWorker(
+    ForecastHost host, AdminStore store, IServiceScopeFactory scopes, IConfiguration config, ILogger<ForecastUpdateWorker> log)
     : BackgroundService
 {
+    public static bool AutoUpdateEnabled(IConfiguration config) => config.GetValue("Forecast:AutoUpdate", true);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (await Task.Run(host.LoadCached, stoppingToken))
             log.LogInformation("Loaded cached forecast created {Created:u}", host.Service.Current!.CreatedUtc);
 
-        if (!config.GetValue("Forecast:AutoUpdate", true)) return;
-        var interval = TimeSpan.FromHours(config.GetValue("Forecast:UpdateIntervalHours", 3.0));
+        if (!AutoUpdateEnabled(config)) return;
         var retry = TimeSpan.FromMinutes(config.GetValue("Forecast:RetryMinutes", 20.0));
+        var tz = host.Service.Options.TimeZone;
+        DateTime? retryAt = null;
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            var created = host.Service.Current?.CreatedUtc;
-            var wait = created is null ? TimeSpan.Zero : created.Value + interval - DateTime.UtcNow;
-            if (wait <= TimeSpan.Zero)
+            var times = store.Schedule;
+            var scheduleChanged = store.ScheduleChanged;
+            var now = DateTime.UtcNow;
+            var next = UpdateSchedule.NextRunUtc(times, now, tz);
+            var previous = UpdateSchedule.PreviousRunUtc(times, now, tz);
+            var lastAttempt = store.History.FirstOrDefault()?.StartUtc;
+
+            DateTime? due;
+            string trigger = "plán";
+            if (previous is not null && (lastAttempt is null || lastAttempt < previous) && (host.Service.Current?.CreatedUtc ?? DateTime.MinValue) < previous)
             {
-                log.LogInformation("Updating forecast");
-                using (var scope = scopes.CreateScope())
-                    await scope.ServiceProvider.GetRequiredService<IDispatcher>().SendAsync(new UpdateForecastCommand(), stoppingToken);
-                wait = host.State.LastError is null ? interval : retry;
+                due = now; // a scheduled slot was missed (server not running) – catch up now
+                trigger = "plán (zmeškaný termín)";
             }
-            await Task.Delay(wait, stoppingToken);
+            else if (retryAt is not null && (next is null || retryAt < next))
+            {
+                due = retryAt;
+                trigger = "plán (opakování po chybě)";
+            }
+            else due = next;
+
+            using var wake = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, scheduleChanged);
+            try
+            {
+                var wait = due is null ? Timeout.InfiniteTimeSpan : due.Value - now;
+                if (wait > TimeSpan.Zero || wait == Timeout.InfiniteTimeSpan) await Task.Delay(wait, wake.Token);
+            }
+            catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+            {
+                retryAt = null; // the schedule changed – plan again
+                continue;
+            }
+
+            using var scope = scopes.CreateScope();
+            var ok = await scope.ServiceProvider.GetRequiredService<IDispatcher>().SendAsync(new UpdateForecastCommand(trigger), stoppingToken);
+            // null = a manual update is running at the same time – wait for it, it counts as this slot
+            while (ok is null && host.IsUpdating) await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+            if (ok is null) ok = store.History.FirstOrDefault()?.Ok ?? false;
+            retryAt = ok == false ? DateTime.UtcNow + retry : null;
         }
     }
 }

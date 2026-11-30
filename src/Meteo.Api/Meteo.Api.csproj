@@ -5,6 +5,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Meteo.Api</RootNamespace>
+    <!-- the BTDB source generator emits unsafe accessors for the stored row types -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- the React client (src/Meteo.Web) is built into wwwroot -->
     <SpaRoot>..\Meteo.Web\</SpaRoot>
   </PropertyGroup>
@@ -17,14 +19,18 @@
     <ProjectReference Include="..\Meteo.Core\Meteo.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="BTDB" Version="36.7.0" />
+    <PackageReference Include="BTDB.SourceGenerator" Version="36.7.0" />
+  </ItemGroup>
+
   <!-- dotnet publish builds the React client into wwwroot and publishes it with the API (skip: -p:SkipClientBuild=true) -->
   <Target Name="BuildClient" BeforeTargets="ComputeFilesToPublish" Condition="'$(SkipClientBuild)' != 'true'">
     <Exec WorkingDirectory="$(SpaRoot)" Command="npm ci" Condition="!Exists('$(SpaRoot)node_modules')" />
     <Exec WorkingDirectory="$(SpaRoot)" Command="npm run build" />
     <ItemGroup>
       <ClientFiles Include="wwwroot\**" />
-      <ResolvedFileToPublish Include="@(ClientFiles->'%(FullPath)')" Exclude="@(ResolvedFileToPublish)"
-                             RelativePath="%(ClientFiles.Identity)" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="@(ClientFiles->'%(FullPath)')" Exclude="@(ResolvedFileToPublish)" RelativePath="%(ClientFiles.Identity)" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
 

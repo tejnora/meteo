@@ -16,12 +16,12 @@ public sealed class ForecastBuilder
 {
     private readonly ForecastOptions _opt;
     private readonly DwdOpenDataClient _client;
-    private readonly ForecastStore _store;
+    private readonly IForecastStore _store;
     private readonly Resampler _resampler;
     private readonly Func<DateTime> _utcNow;
     private readonly ConcurrentDictionary<(string Model, DateTime Run, string Var, int Lead), float[]> _accumulated = new();
 
-    public ForecastBuilder(ForecastOptions options, DwdOpenDataClient client, ForecastStore store, Func<DateTime>? utcNow = null)
+    public ForecastBuilder(ForecastOptions options, DwdOpenDataClient client, IForecastStore store, Func<DateTime>? utcNow = null)
     {
         _opt = options;
         _client = client;

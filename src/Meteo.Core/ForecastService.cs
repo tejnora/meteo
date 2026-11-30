@@ -15,7 +15,7 @@ namespace Meteo.Core;
 /// </summary>
 public sealed class ForecastService : IDisposable
 {
-    private readonly ForecastStore _store;
+    private readonly IForecastStore _store;
     private readonly DwdOpenDataClient _client;
     private readonly LayerBuilder _layers;
     private readonly ConcurrentDictionary<(LayerKind, DateTime), VectorLayer> _cache = new();
@@ -24,10 +24,11 @@ public sealed class ForecastService : IDisposable
     private readonly Lazy<Physics.ThermalModel> _thermal;
     private readonly ConcurrentDictionary<DateTime, Physics.ThermalFields> _thermalCache = new();
 
-    public ForecastService(ForecastOptions? options = null)
+    /// <param name="store">Where processed forecasts are kept; default: files in <see cref="ForecastOptions.CacheDirectory"/>.</param>
+    public ForecastService(ForecastOptions? options = null, IForecastStore? store = null)
     {
         Options = options ?? new ForecastOptions();
-        _store = new ForecastStore(Options.CacheDirectory);
+        _store = store ?? new ForecastStore(Options.CacheDirectory);
         _client = new DwdOpenDataClient(Options.MaxParallelDownloads);
         _layers = new LayerBuilder(Options.Grid);
         _relief = new Lazy<VectorLayer>(() => GeoResources.Relief(Options.Grid));

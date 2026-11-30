@@ -6,12 +6,11 @@ using Meteo.Core.Model;
 namespace Meteo.Core.Storage;
 
 /// <summary>
-/// Disk cache of processed forecasts: one binary file per valid hour plus a JSON index.
+/// File implementation of <see cref="IForecastStore"/> (WPF viewer, validation tool): one binary file per valid hour plus a JSON index.
 /// Layout: {root}/forecast/index.json, {root}/forecast/{yyyyMMddHH}.bin; {root}/static/{model}_hhl_{run}.bin
 /// </summary>
-public sealed class ForecastStore
+public sealed class ForecastStore : IForecastStore
 {
-    private const int Magic = 0x544D4631; // "TMF1"
     private readonly string _root;
 
     public ForecastStore(string root)
@@ -64,42 +63,18 @@ public sealed class ForecastStore
     public void SaveStatic(string key, Dictionary<string, float[]> fields) =>
         WriteFields(Path.Combine(StaticDir, key + ".bin"), fields);
 
-    // ---- binary format -------------------------------------------------------------------------
+    // ---- binary format (see FieldSerializer) -----------------------------------------------------------
 
     private static void WriteFields(string path, Dictionary<string, float[]> fields)
     {
         var tmp = path + ".tmp";
-        using (var bw = new BinaryWriter(File.Create(tmp)))
-        {
-            bw.Write(Magic);
-            bw.Write(fields.Count);
-            foreach (var (name, values) in fields)
-            {
-                bw.Write(name);
-                bw.Write(values.Length);
-                var bytes = new byte[values.Length * sizeof(float)];
-                Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-                bw.Write(bytes);
-            }
-        }
+        using (var fs = File.Create(tmp)) FieldSerializer.Write(fs, fields);
         File.Move(tmp, path, true);
     }
 
     private static Dictionary<string, float[]> ReadFields(string path)
     {
-        using var br = new BinaryReader(File.OpenRead(path));
-        if (br.ReadInt32() != Magic) throw new InvalidDataException($"Not a Meteo field file: {path}");
-        int n = br.ReadInt32();
-        var res = new Dictionary<string, float[]>(n);
-        for (int k = 0; k < n; k++)
-        {
-            var name = br.ReadString();
-            int len = br.ReadInt32();
-            var bytes = br.ReadBytes(len * sizeof(float));
-            var values = new float[len];
-            Buffer.BlockCopy(bytes, 0, values, 0, bytes.Length);
-            res[name] = values;
-        }
-        return res;
+        using var fs = File.OpenRead(path);
+        return FieldSerializer.Read(fs);
     }
 }

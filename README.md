@@ -35,10 +35,27 @@ dotnet publish src/Meteo.Api -c Release     # sestaví i klienta (npm run build 
 - Veřejný přístup jen pro čtení. API: `GET /api/forecast` (dny, hodiny, vrstvy, stav aktualizace), `GET /api/basemap`
   (reliéf + hranice), `GET /api/layers/{id}?day=yyyy-MM-dd&hour=13` (hlavička + GeoJSON; `id` např. `FlightPlan`,
   `Wind-1500`), `GET /api/point?layer=&day=&hour=&lat=&lon=` (text hodnoty pod kurzorem).
-- Aktualizace: `ForecastUpdateWorker` pošle `UpdateForecastCommand`, když je předpověď starší než
-  `Forecast:UpdateIntervalHours` (3 h), po chybě znovu za `Forecast:RetryMinutes`. Ručně `POST /api/forecast/update`
-  s hlavičkou `X-Admin-Key` – jen když je nastaven `Admin:UpdateKey` (jinak 404).
-- Cache předpovědi je sdílená s WPF prohlížečem (`%LOCALAPPDATA%\Meteo\cache`, jinak `Forecast:CacheDirectory`).
+- Správa: **`/admin`** (přihlášení cookie; první spuštění založí `admin` / `pass` – změňte ho). Uživatelé (přidat,
+  přejmenovat, změnit heslo, smazat), ruční aktualizace s průběhem, plán aktualizací (časy v místním čase), historie
+  (začátek, trvání, výsledek, kdo spustil, běhy modelů). Hesla PBKDF2-SHA256, přihlášení max. 10 pokusů / 5 min
+  z jedné adresy.
+- Data serveru: vše trvalé je v jedné databázi **BTDB** (embedded key-value + ObjectDB relace, `src/Meteo.Api/Storage`):
+  aktuální předpověď (řádek na hodinu, nová nahradí starou v jedné transakci), neměnná pole modelu, uživatelé,
+  nastavení (plán), historie aktualizací a klíče, kterými se šifrují přihlašovací cookies. Adresář
+  `Storage:DataDirectory` (výchozí `%LOCALAPPDATA%\Meteo\server\db`); `meteo.lock` brání otevření druhým procesem.
+  Při prvním startu se jednorázově převezme souborová cache předpovědi a starší `admin.json`
+  (`Storage:ImportLegacy`, `Storage:LegacyForecastDirectory`, `Storage:LegacyAdminFile`). Řádkové typy generuje
+  `BTDB.SourceGenerator` (proto `AllowUnsafeBlocks`).
+- Aktualizace: `ForecastUpdateWorker` pošle `UpdateForecastCommand` v časech plánu; zmeškaný termín (server neběžel)
+  doběhne po startu, po chybě zkusí znovu za `Forecast:RetryMinutes`. `Forecast:AutoUpdate = false` (Development)
+  vypne automatiku, ruční aktualizace ze správy funguje dál.
+- Letiště: vrstva „Letiště (AIP)“ (přepínač v Zobrazení) – 94 letišť z AIP ČR (ŘLP ČR): index AD 1.3 z eAIP
+  (`aim.rlp.cz/eaip`), polohy, výšky, dráhy a frekvence ze stránek Letecké informační příručky VFR, vojenská letiště
+  z AD 2. Server je načte sám při prázdné databázi a pak každý cyklus AIRAC (28 dní), ručně ve správě; uloženo v BTDB.
+  `GET /api/aerodromes` (GeoJSON, ETag). Symbol: kroužek s pruhem hlavní dráhy natočeným na skutečný kurz
+  (magnetická deklinace 5,6° V), barva podle kategorie; klik otevře stránku letiště v AIP. `Aerodromes:AutoImport`.
+- WPF prohlížeč a validační nástroj dál používají souborovou cache (`ForecastStore`, `%LOCALAPPDATA%\Meteo\cache`);
+  obě úložiště implementují `IForecastStore` z `Meteo.Core`, Core na BTDB nezávisí.
 - Průhlednost vrstvy: izoplochy se kreslí neprůhledně a reliéf se přes ně položí znovu s průhledností 1 − opacity –
   stejný výsledek jako průhlednost celé skupiny ve WPF, bez ztmavení v překryvech kumulativních polygonů.
 

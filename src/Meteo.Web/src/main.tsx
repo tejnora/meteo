@@ -1,9 +1,8 @@
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CssBaseline, ThemeProvider, createTheme } from '@mui/material';
 import { csCZ } from '@mui/material/locale';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import App from './App';
 
 const theme = createTheme(
   {
@@ -20,6 +19,11 @@ const theme = createTheme(
   csCZ,
 );
 
+// /admin = administration, everything else = the map (each loaded as its own chunk)
+const isAdmin = /^\/admin(\/|$)/.test(window.location.pathname);
+const Page = isAdmin ? lazy(() => import('./admin/AdminApp')) : lazy(() => import('./App'));
+if (isAdmin) document.title = 'Meteo ČR – správa';
+
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
@@ -29,7 +33,9 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider theme={theme}>
         <CssBaseline />
-        <App />
+        <Suspense fallback={null}>
+          <Page />
+        </Suspense>
       </ThemeProvider>
     </QueryClientProvider>
   </StrictMode>,

@@ -3,7 +3,8 @@ import { Box, Drawer, Fab, LinearProgress, useMediaQuery, useTheme } from '@mui/
 import MenuIcon from '@mui/icons-material/Menu';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LngLat } from 'maplibre-gl';
-import { fetchPoint, prefetchHours, useBaseMap, useForecast, useLayer, type LayerRequest } from './api/client';
+import { fetchPoint, prefetchHours, useAerodromes, useBaseMap, useForecast, useLayer, type LayerRequest } from './api/client';
+import { describeAerodrome, type AerodromeProps } from './map/aerodromes';
 import { useSelection } from './useSelection';
 import SidePanel, { type DisplayOptions } from './components/SidePanel';
 import { Legend, PointerInfo, TitleBox } from './components/MapOverlays';
@@ -22,11 +23,12 @@ export default function App() {
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('md'));
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true });
+  const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true, showAerodromes: true });
 
   const forecast = useForecast();
   const info = forecast.data;
   const baseMap = useBaseMap();
+  const aerodromes = useAerodromes();
   const selection = useSelection(info);
   const { day, hour, layer: layerInfo } = selection;
 
@@ -60,7 +62,11 @@ export default function App() {
   // value under the cursor: the position at once, the forecast value after a short pause (debounced request)
   const [pointer, setPointer] = useState<LngLat | null>(null);
   const [pointerText, setPointerText] = useState('');
-  const onPointer = useCallback((p: LngLat | null) => setPointer(p), []);
+  const [aerodromeText, setAerodromeText] = useState('');
+  const onPointer = useCallback((p: LngLat | null, ad: AerodromeProps | null) => {
+    setPointer(p);
+    setAerodromeText(ad ? describeAerodrome(ad) : '');
+  }, []);
   const pointAbort = useRef<AbortController | null>(null);
   useEffect(() => {
     pointAbort.current?.abort();
@@ -120,13 +126,16 @@ export default function App() {
             showRelief={display.showRelief}
             showBorders={display.showBorders}
             showArrows={display.showArrows}
+            aerodromes={aerodromes.data ?? null}
+            showAerodromes={display.showAerodromes}
             onPointer={onPointer}
           />
           </Suspense>
           {(layer.isFetching || baseMap.isLoading) && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0 }} />}
           <TitleBox layer={layerData} />
-          <Legend layer={layerData} />
-          <PointerInfo text={pointerText} />
+          <Legend layer={layerData} aerodromes={display.showAerodromes && !!aerodromes.data?.features.length} />
+          <PointerInfo text={aerodromeText ? `${pointerText}
+${aerodromeText}` : pointerText} />
           {!wide && (
             <Fab size="medium" color="primary" aria-label="Nastavení" onClick={() => setDrawerOpen(true)} sx={{ position: 'absolute', right: 12, top: 12 }}>
               <MenuIcon />
