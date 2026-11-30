@@ -1,0 +1,140 @@
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Box, Drawer, Fab, LinearProgress, useMediaQuery, useTheme } from '@mui/material';
+import MenuIcon from '@mui/icons-material/Menu';
+import { useQueryClient } from '@tanstack/react-query';
+import type { LngLat } from 'maplibre-gl';
+import { fetchPoint, prefetchHours, useBaseMap, useForecast, useLayer, type LayerRequest } from './api/client';
+import { useSelection } from './useSelection';
+import SidePanel, { type DisplayOptions } from './components/SidePanel';
+import { Legend, PointerInfo, TitleBox } from './components/MapOverlays';
+import StatusBar from './components/StatusBar';
+
+// MapLibre is the biggest part of the bundle – load it as its own chunk, in parallel with the UI
+const ForecastMap = lazy(() => import('./map/ForecastMap'));
+
+const PANEL_WIDTH = 300;
+
+function formatPos(p: LngLat) {
+  return `${p.lat.toFixed(3)}° N  ${p.lng.toFixed(3)}° E`;
+}
+
+export default function App() {
+  const theme = useTheme();
+  const wide = useMediaQuery(theme.breakpoints.up('md'));
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true });
+
+  const forecast = useForecast();
+  const info = forecast.data;
+  const baseMap = useBaseMap();
+  const selection = useSelection(info);
+  const { day, hour, layer: layerInfo } = selection;
+
+  const request: LayerRequest | null =
+    info && day && layerInfo && (hour != null || layerInfo.daily)
+      ? { version: info.version, layer: layerInfo, day: day.date, hour: hour ?? 12 }
+      : null;
+  const layer = useLayer(request);
+  const layerData = layer.data ?? null;
+
+  // background loading of the other hours of the selected day and layer
+  const client = useQueryClient();
+  const requestKey = request && `${request.version}|${request.layer.id}|${request.day}`;
+  useEffect(() => {
+    if (request && day && layer.isSuccess) prefetchHours(client, request, day.hours);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestKey, layer.isSuccess]);
+
+  // ←/→ = hour (not while a slider or text field has the focus – they use the arrows themselves)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest('input, textarea, [role="slider"]')) return;
+      if (e.key === 'ArrowRight') selection.step(1);
+      else if (e.key === 'ArrowLeft') selection.step(-1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selection]);
+
+  // value under the cursor: the position at once, the forecast value after a short pause (debounced request)
+  const [pointer, setPointer] = useState<LngLat | null>(null);
+  const [pointerText, setPointerText] = useState('');
+  const onPointer = useCallback((p: LngLat | null) => setPointer(p), []);
+  const pointAbort = useRef<AbortController | null>(null);
+  useEffect(() => {
+    pointAbort.current?.abort();
+    if (!pointer) {
+      setPointerText('');
+      return;
+    }
+    const pos = formatPos(pointer);
+    setPointerText((prev) => (prev.startsWith(pos) ? prev : pos));
+    if (!layerInfo || !day) return;
+    const ctrl = new AbortController();
+    pointAbort.current = ctrl;
+    const timer = window.setTimeout(() => {
+      fetchPoint(layerInfo.id, day.date, hour ?? day.hours[0] ?? 12, pointer.lat, pointer.lng, ctrl.signal)
+        .then((r) => setPointerText(r?.text ? `${pos}   ·   ${r.text}` : pos))
+        .catch(() => {});
+    }, 120);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [pointer, layerInfo, day, hour]);
+
+  const onExport = layerData && layerInfo && day
+    ? () => {
+        const blob = new Blob([JSON.stringify(layerData.features)], { type: 'application/geo+json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${layerInfo.id}_${day.date.replaceAll('-', '')}${layerInfo.daily ? '' : `_${String(hour).padStart(2, '0')}`}.geojson`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      }
+    : null;
+
+  const panel = <SidePanel info={info} selection={selection} display={display} onDisplayChange={setDisplay} onExport={onExport} />;
+  const error = forecast.error?.message ?? layer.error?.message ?? baseMap.error?.message ?? null;
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100dvh' }}>
+      <Box sx={{ display: 'flex', flex: 1, minHeight: 0 }}>
+        <Drawer
+          variant={wide ? 'permanent' : 'temporary'}
+          open={wide || drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          sx={{ width: wide ? PANEL_WIDTH : undefined, flexShrink: 0, '& .MuiDrawer-paper': { width: PANEL_WIDTH, position: wide ? 'relative' : 'fixed', bgcolor: '#F6F7F9' } }}
+        >
+          {panel}
+        </Drawer>
+
+        <Box component="main" sx={{ position: 'relative', flex: 1, minWidth: 0 }}>
+          <Suspense fallback={null}>
+          <ForecastMap
+            baseMap={baseMap.data ?? null}
+            layer={layerData}
+            bounds={info?.bounds ?? null}
+            innerBounds={info?.innerBounds ?? null}
+            showRelief={display.showRelief}
+            showBorders={display.showBorders}
+            showArrows={display.showArrows}
+            onPointer={onPointer}
+          />
+          </Suspense>
+          {(layer.isFetching || baseMap.isLoading) && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0 }} />}
+          <TitleBox layer={layerData} />
+          <Legend layer={layerData} />
+          <PointerInfo text={pointerText} />
+          {!wide && (
+            <Fab size="medium" color="primary" aria-label="Nastavení" onClick={() => setDrawerOpen(true)} sx={{ position: 'absolute', right: 12, top: 12 }}>
+              <MenuIcon />
+            </Fab>
+          )}
+        </Box>
+      </Box>
+      <StatusBar info={info} error={error} />
+    </Box>
+  );
+}

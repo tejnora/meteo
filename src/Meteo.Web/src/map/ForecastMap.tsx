@@ -1,0 +1,278 @@
+import { useEffect, useRef, useState } from 'react';
+import { Map as MlMap, MercatorCoordinate, setWorkerUrl, type GeoJSONSource, type LngLat, type StyleSpecification } from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+// MapLibre looks for its worker next to its own module, which is not where the bundler puts it – give it the URL
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import type { Feature, FeatureCollection, Geometry, Polygon } from 'geojson';
+import type { BaseMap, FeatureProps, LayerData, MeteoFeatures } from '../api/types';
+import { cssColor, MAP_BACKGROUND } from './colors';
+import { hatchId, hatchImage } from './hatch';
+import { buildSymbolImages, symbolIcon, SYMBOL_ORDER } from './symbols';
+import { thinSymbols, windArrows } from './geometry';
+
+// Everything is vector: relief, borders, forecast polygons and lines come as GeoJSON and are drawn by WebGL;
+// wind arrows are line geometry recomputed on zoom. Only cloud symbols and hatch tiles are images (rendered from SVG /
+// canvas at the device resolution), because MapLibre draws point symbols and fill patterns only from images.
+
+export interface ForecastMapProps {
+  baseMap: BaseMap | null;
+  layer: LayerData | null;
+  bounds: [number, number, number, number] | null;
+  /** Box the initial view covers completely (no skewed grid edges visible until zoomed out). */
+  innerBounds: [number, number, number, number] | null;
+  showRelief: boolean;
+  showBorders: boolean;
+  showArrows: boolean;
+  onPointer: (pos: LngLat | null) => void;
+}
+
+setWorkerUrl(workerUrl);
+
+const EMPTY: FeatureCollection ={ type: 'FeatureCollection', features: [] };
+const PIXEL_RATIO = Math.max(2, Math.ceil(window.devicePixelRatio || 1));
+
+type F = Feature<Geometry, FeatureProps & { fillCss?: string | null; strokeCss?: string | null; hatchImg?: string }>;
+
+/** Adds CSS colours and hatch image names to the features (MapLibre expressions cannot parse #AARRGGBB). */
+function prepare(fc: MeteoFeatures | null | undefined): FeatureCollection {
+  if (!fc) return EMPTY;
+  return {
+    type: 'FeatureCollection',
+    features: fc.features.map((f): F => {
+      const p = f.properties;
+      if (p.kind !== 'polygon' && p.kind !== 'line') return f;
+      return {
+        ...f,
+        properties: {
+          ...p,
+          fillCss: cssColor(p.fill),
+          strokeCss: cssColor(p.stroke),
+          hatchImg: p.hatch ? hatchId(p.hatch, p.hatchSpacing ?? 8, !!p.hatchBackslash) : undefined,
+        },
+      };
+    }),
+  };
+}
+
+function boundsPolygon(b: [number, number, number, number]): FeatureCollection<Polygon> {
+  const [w, s, e, n] = b;
+  return {
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] } }],
+  };
+}
+
+const STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    relief: { type: 'geojson', data: EMPTY },
+    meteo: { type: 'geojson', data: EMPTY, tolerance: 0.2 },
+    veil: { type: 'geojson', data: EMPTY },
+    borders: { type: 'geojson', data: EMPTY },
+    arrows: { type: 'geojson', data: EMPTY },
+    symbols: { type: 'geojson', data: EMPTY },
+  },
+  layers: [
+    { id: 'background', type: 'background', paint: { 'background-color': MAP_BACKGROUND } },
+    { id: 'relief', type: 'fill', source: 'relief', filter: ['!=', ['get', 'fillCss'], null], paint: { 'fill-color': ['get', 'fillCss'] } },
+    // forecast fills are drawn opaque (the cumulative contours may overlap freely) …
+    {
+      id: 'meteo-fill', type: 'fill', source: 'meteo',
+      filter: ['all', ['==', ['get', 'kind'], 'polygon'], ['!=', ['get', 'fillCss'], null]],
+      paint: { 'fill-color': ['get', 'fillCss'] },
+    },
+    // … and the relief (or background) is laid over them again with 1 − opacity: the same result as the layer
+    // opacity of the WPF viewer, (1 − a)·relief + a·forecast, without double blending where contours overlap
+    { id: 'veil-relief', type: 'fill', source: 'relief', filter: ['!=', ['get', 'fillCss'], null], paint: { 'fill-color': ['get', 'fillCss'], 'fill-opacity': 0.3 } },
+    { id: 'veil-plain', type: 'fill', source: 'veil', layout: { visibility: 'none' }, paint: { 'fill-color': MAP_BACKGROUND, 'fill-opacity': 0.3 } },
+    {
+      id: 'meteo-hatch', type: 'fill', source: 'meteo',
+      filter: ['all', ['==', ['get', 'kind'], 'polygon'], ['has', 'hatchImg']],
+      paint: { 'fill-pattern': ['get', 'hatchImg'] },
+    },
+    {
+      id: 'meteo-outline', type: 'line', source: 'meteo',
+      filter: ['all', ['==', ['get', 'kind'], 'polygon'], ['!=', ['get', 'strokeCss'], null]],
+      layout: { 'line-join': 'round' },
+      paint: {
+        'line-color': ['get', 'strokeCss'],
+        'line-width': ['get', 'strokeWidth'],
+        'line-dasharray': ['case', ['get', 'dashed'], ['literal', [3, 2]], ['literal', [1, 0]]],
+      },
+    },
+    {
+      id: 'meteo-line', type: 'line', source: 'meteo',
+      filter: ['==', ['get', 'kind'], 'line'],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': ['get', 'strokeCss'],
+        'line-width': ['get', 'strokeWidth'],
+        'line-dasharray': ['case', ['get', 'dashed'], ['literal', [4, 3]], ['literal', [1, 0]]],
+      },
+    },
+    {
+      id: 'border-halo', type: 'line', source: 'borders',
+      filter: ['!', ['get', 'dashed']],
+      layout: { 'line-join': 'round' },
+      paint: { 'line-color': 'rgba(255,255,255,0.59)', 'line-width': ['+', ['get', 'strokeWidth'], 2] },
+    },
+    {
+      id: 'border', type: 'line', source: 'borders',
+      layout: { 'line-join': 'round' },
+      paint: {
+        'line-color': ['get', 'strokeCss'],
+        'line-width': ['get', 'strokeWidth'],
+        'line-dasharray': ['case', ['get', 'dashed'], ['literal', [4, 3]], ['literal', [1, 0]]],
+      },
+    },
+    {
+      id: 'arrow-halo', type: 'line', source: 'arrows',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': 'rgba(255,255,255,0.67)', 'line-width': 3.2 },
+    },
+    {
+      id: 'arrow', type: 'line', source: 'arrows',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#191919', 'line-width': 1.3 },
+    },
+    {
+      id: 'symbols', type: 'symbol', source: 'symbols',
+      layout: {
+        'icon-image': ['get', 'icon'],
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+        'symbol-sort-key': ['get', 'order'],
+      },
+    },
+  ],
+};
+
+function setData(map: MlMap, source: string, data: FeatureCollection) {
+  (map.getSource(source) as GeoJSONSource | undefined)?.setData(data);
+}
+
+export default function ForecastMap({ baseMap, layer, bounds, innerBounds, showRelief, showBorders, showArrows, onPointer }: ForecastMapProps) {
+  const container = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MlMap | null>(null);
+  const [ready, setReady] = useState(false);
+  const onPointerRef = useRef(onPointer);
+  onPointerRef.current = onPointer;
+  const layerRef = useRef<LayerData | null>(layer);
+  layerRef.current = layer;
+
+  // ---- create the map once ----
+  useEffect(() => {
+    const map = new MlMap({
+      container: container.current!,
+      style: STYLE,
+      center: [15.4, 49.8],
+      zoom: 6.6,
+      dragRotate: false,
+      pitchWithRotate: false,
+      renderWorldCopies: false,
+      attributionControl: { compact: true, customAttribution: 'Data: Deutscher Wetterdienst (ICON) · Reliéf: Copernicus GLO-90 DEM · Hranice: Natural Earth' },
+    });
+    map.touchZoomRotate.disableRotation();
+    map.keyboard.disable(); // ←/→ change the hour (App), the map must not pan with them
+    mapRef.current = map;
+    (window as unknown as { __meteoMap?: MlMap }).__meteoMap = map; // for debugging from the browser console
+
+    map.on('load', async () => {
+      for (const { id, data } of await buildSymbolImages(PIXEL_RATIO)) if (!map.hasImage(id)) map.addImage(id, data, { pixelRatio: PIXEL_RATIO });
+      setReady(true);
+    });
+    // hatch tiles are created on demand when a layer needs them
+    map.setMissingStyleImageResolver((id) => {
+      const [kind, color, spacing, dir] = id.split('|');
+      if (kind === 'hatch' && !map.hasImage(id))
+        map.addImage(id, hatchImage(color, Number(spacing), dir === 'b', PIXEL_RATIO), { pixelRatio: PIXEL_RATIO });
+    });
+    map.on('mousemove', (e) => onPointerRef.current(e.lngLat));
+    map.on('mouseout', () => onPointerRef.current(null));
+    // arrows and symbol density depend on the zoom
+    map.on('zoomend', () => {
+      const l = layerRef.current;
+      setData(map, 'arrows', windArrows(map, l?.features ?? null));
+      setData(map, 'symbols', withIcons(thinSymbols(map, l?.features ?? null, l?.symbolSpacing ?? 0)));
+    });
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  // ---- extent ----
+  const boundsKey = bounds?.join(',');
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !bounds) return;
+    const [w, s, e, n] = bounds;
+    const pad = 1.5;
+    map.setMaxBounds([[w - pad * 2, s - pad], [e + pad * 2, n + pad]]);
+    if (innerBounds) coverBounds(map, innerBounds);
+    else map.fitBounds([[w, s], [e, n]], { padding: 20, animate: false });
+    setData(map, 'veil', boundsPolygon(bounds));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boundsKey, ready]);
+
+  // ---- base map ----
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !baseMap) return;
+    setData(map, 'relief', prepare(baseMap.relief));
+    setData(map, 'borders', prepare(baseMap.borders));
+  }, [baseMap, ready]);
+
+  // ---- forecast layer ----
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const fc = layer?.features ?? null;
+    setData(map, 'meteo', prepare(fc));
+    setData(map, 'arrows', windArrows(map, fc));
+    setData(map, 'symbols', withIcons(thinSymbols(map, fc, layer?.symbolSpacing ?? 0)));
+    const a = layer?.opacity ?? 1;
+    map.setPaintProperty('veil-relief', 'fill-opacity', 1 - a);
+    map.setPaintProperty('veil-plain', 'fill-opacity', 1 - a);
+    map.setPaintProperty('meteo-hatch', 'fill-opacity', a);
+    map.setPaintProperty('meteo-outline', 'line-opacity', a);
+  }, [layer, ready]);
+
+  // ---- display toggles ----
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const vis = (id: string, on: boolean) => map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+    vis('relief', showRelief);
+    vis('veil-relief', showRelief);
+    vis('veil-plain', !showRelief);
+    vis('border', showBorders);
+    vis('border-halo', showBorders);
+    vis('arrow', showArrows);
+    vis('arrow-halo', showArrows);
+  }, [showRelief, showBorders, showArrows, ready]);
+
+  return <div ref={container} style={{ position: 'absolute', inset: 0 }} />;
+}
+
+/** Centres the box and zooms so that it covers the whole view (fitBounds would only make it fit inside). */
+function coverBounds(map: MlMap, [w, s, e, n]: [number, number, number, number]) {
+  const sw = MercatorCoordinate.fromLngLat([w, s]);
+  const ne = MercatorCoordinate.fromLngLat([e, n]);
+  const { clientWidth: width, clientHeight: height } = map.getContainer();
+  if (!width || !height) return;
+  // world size at zoom z is 512 · 2^z px; the box must be at least as wide and as tall as the view
+  const zoom = Math.log2(Math.max(width / (ne.x - sw.x), height / (sw.y - ne.y)) / 512);
+  map.jumpTo({ center: [(w + e) / 2, (s + n) / 2], zoom });
+}
+
+function withIcons(fc: FeatureCollection<Geometry, FeatureProps>): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: fc.features.map((f) => ({
+      ...f,
+      properties: { ...f.properties, icon: symbolIcon(f.properties.symbol, f.properties.amount), order: SYMBOL_ORDER[f.properties.symbol ?? 'blue'] ?? 0 },
+    })),
+  };
+}
