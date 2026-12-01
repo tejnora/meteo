@@ -1,13 +1,15 @@
-import { Fragment } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import {
-  Box, Button, Chip, FormControlLabel, IconButton, List, ListItemButton, ListItemText, ListSubheader, Slider, Stack,
+  Box, Button, Chip, Collapse, FormControlLabel, IconButton, List, ListItemButton, ListItemText, Slider, Stack,
   Switch, Tooltip, Typography,
 } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import DownloadIcon from '@mui/icons-material/Download';
-import type { ForecastInfo, LayerInfo } from '../api/types';
-import type { Selection } from '../useSelection';
+import type { ForecastInfo } from '../api/types';
+import { groupLayers, type Selection } from '../useSelection';
+import type { useLayerTree } from '../useLayerTree';
 import ForecastAge from './ForecastAge';
 
 export interface DisplayOptions {
@@ -23,6 +25,9 @@ interface Props {
   display: DisplayOptions;
   onDisplayChange: (d: DisplayOptions) => void;
   onExport: (() => void) | null;
+  /** Collapsed layer groups and the keyboard/mouse handling of the layer tree. */
+  collapsed: ReadonlySet<string>;
+  tree: ReturnType<typeof useLayerTree>;
 }
 
 function Section({ title }: { title: string }) {
@@ -43,16 +48,17 @@ function hourInfo(hours: number[]) {
     : `${hours.length} hodin: ${String(hours[0]).padStart(2, '0')}:00–${String(hours[hours.length - 1]).padStart(2, '0')}:00`;
 }
 
-function groupLayers(layers: LayerInfo[]) {
-  const groups = new Map<string, LayerInfo[]>();
-  for (const l of layers) groups.set(l.group, [...(groups.get(l.group) ?? []), l]);
-  return [...groups.entries()];
-}
-
-export default function SidePanel({ info, selection, display, onDisplayChange, onExport }: Props) {
+export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree }: Props) {
   const { day, hour, hourIndex, layer } = selection;
   const hours = day?.hours ?? [];
   const daily = layer?.daily ?? false;
+
+  // keep the tree cursor (selected layer or highlighted group header) visible when moved with ↑/↓
+  const cursorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // braces: newer browsers return a Promise from scrollIntoView, which React would take for a cleanup function
+    cursorRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [layer?.id, tree.cursorGroup]);
 
   return (
     <Box sx={{ px: 2, py: 1.5 }}>
@@ -118,18 +124,42 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
 
       <Section title="Vrstva" />
       <List dense disablePadding sx={{ mx: -1 }}>
-        {groupLayers(info?.layers ?? []).map(([group, layers]) => (
-          <Fragment key={group}>
-            <ListSubheader disableSticky sx={{ lineHeight: '28px', fontWeight: 600, color: 'text.primary', bgcolor: 'transparent' }}>
-              {group}
-            </ListSubheader>
-            {layers.map((l) => (
-              <ListItemButton key={l.id} selected={l.id === layer?.id} onClick={() => selection.setLayer(l.id)} sx={{ borderRadius: 1, py: 0.25 }}>
-                <ListItemText primary={l.name} />
+        {groupLayers(info?.layers ?? []).map(([group, layers]) => {
+          const open = !collapsed.has(group);
+          const selectedHere = layers.find((l) => l.id === layer?.id);
+          return (
+            <Fragment key={group}>
+              <ListItemButton
+                onClick={() => tree.clickGroup(group)}
+                ref={tree.cursorGroup === group ? cursorRef : undefined}
+                // the keyboard cursor on a header is an outline – the filled highlight stays on the selected layer
+                sx={{ borderRadius: 1, py: 0.25, outline: tree.cursorGroup === group ? 2 : 0, outlineColor: 'primary.main', outlineOffset: -2 }}
+                aria-expanded={open}
+              >
+                {open ? <ExpandMoreIcon fontSize="small" sx={{ mr: 0.5 }} /> : <ChevronRightIcon fontSize="small" sx={{ mr: 0.5 }} />}
+                <ListItemText
+                  primary={group}
+                  secondary={!open && selectedHere ? selectedHere.name : undefined}
+                  slotProps={{ primary: { sx: { fontWeight: 600 } }, secondary: { sx: { color: 'primary.main' } } }}
+                  sx={{ my: 0, display: 'flex', alignItems: 'baseline', gap: 1 }}
+                />
               </ListItemButton>
-            ))}
-          </Fragment>
-        ))}
+              <Collapse in={open} timeout="auto" unmountOnExit>
+                {layers.map((l) => (
+                  <ListItemButton
+                    key={l.id}
+                    selected={l.id === layer?.id}
+                    ref={l.id === layer?.id && !tree.cursorGroup ? cursorRef : undefined}
+                    onClick={() => tree.clickLayer(l.id)}
+                    sx={{ borderRadius: 1, py: 0.25, pl: 4.5 }}
+                  >
+                    <ListItemText primary={l.name} />
+                  </ListItemButton>
+                ))}
+              </Collapse>
+            </Fragment>
+          );
+        })}
       </List>
 
       <Section title="Zobrazení" />
@@ -157,7 +187,7 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
       </Button>
 
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 2 }}>
-        Kolečko myši = zoom, tažení = posun, ←/→ = hodina.
+        Kolečko myši = zoom, tažení = posun, ←/→ = hodina, ↑/↓ = vrstva; na skupině ←/→ = sbalit/rozbalit.
       </Typography>
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1, fontSize: 11 }}>
         Data: Deutscher Wetterdienst (ICON). Letiště: AIP ČR, ŘLP ČR. Reliéf: Copernicus GLO-90 DEM. Hranice: Natural Earth.

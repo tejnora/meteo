@@ -73,3 +73,10 @@ export function useSelection(info: ForecastInfo | null | undefined): Selection {
     [day, hour, hourIndex, layer, setDay, setHourIndex, setLayer, step],
   );
 }
+
+/** Layers grouped as in the panel (groups in the order of their first layer). */
+export function groupLayers(layers: LayerInfo[]): [string, LayerInfo[]][] {
+  const groups = new Map<string, LayerInfo[]>();
+  for (const l of layers) groups.set(l.group, [...(groups.get(l.group) ?? []), l]);
+  return [...groups.entries()];
+}

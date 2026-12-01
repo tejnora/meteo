@@ -6,6 +6,8 @@ import type { LngLat } from 'maplibre-gl';
 import { fetchPoint, prefetchHours, useAerodromes, useBaseMap, useForecast, useLayer, type LayerRequest } from './api/client';
 import { describeAerodrome, type AerodromeProps } from './map/aerodromes';
 import { useSelection } from './useSelection';
+import { useCollapsedGroups } from './useCollapsedGroups';
+import { useLayerTree } from './useLayerTree';
 import SidePanel, { type DisplayOptions } from './components/SidePanel';
 import { Legend, PointerInfo, TitleBox } from './components/MapOverlays';
 import StatusBar from './components/StatusBar';
@@ -30,6 +32,8 @@ export default function App() {
   const baseMap = useBaseMap();
   const aerodromes = useAerodromes();
   const selection = useSelection(info);
+  const { collapsed, toggle: toggleGroup } = useCollapsedGroups();
+  const tree = useLayerTree(info?.layers, selection, collapsed, toggleGroup);
   const { day, hour, layer: layerInfo } = selection;
 
   const request: LayerRequest | null =
@@ -47,17 +51,26 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestKey, layer.isSuccess]);
 
-  // ←/→ = hour (not while a slider or text field has the focus – they use the arrows themselves)
+  // ←/→ = hour (or collapse/expand a group header), ↑/↓ = move in the layer tree (not while a slider or text field has the focus – they use the arrows themselves)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest('input, textarea, [role="slider"]')) return;
-      if (e.key === 'ArrowRight') selection.step(1);
-      else if (e.key === 'ArrowLeft') selection.step(-1);
+      const actions: Record<string, () => void> = {
+        // on a group header ←/→ collapse/expand it, otherwise they change the hour
+        ArrowRight: () => tree.horizontal(1) || selection.step(1),
+        ArrowLeft: () => tree.horizontal(-1) || selection.step(-1),
+        ArrowUp: () => tree.move(-1),
+        ArrowDown: () => tree.move(1),
+      };
+      const action = actions[e.key];
+      if (!action) return;
+      e.preventDefault(); // the arrows must not scroll the panel
+      action();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selection]);
+  }, [selection, tree]);
 
   // value under the cursor: the position at once, the forecast value after a short pause (debounced request)
   const [pointer, setPointer] = useState<LngLat | null>(null);
@@ -101,7 +114,12 @@ export default function App() {
       }
     : null;
 
-  const panel = <SidePanel info={info} selection={selection} display={display} onDisplayChange={setDisplay} onExport={onExport} />;
+  const panel = (
+    <SidePanel
+      info={info} selection={selection} display={display} onDisplayChange={setDisplay} onExport={onExport}
+      collapsed={collapsed} tree={tree}
+    />
+  );
   const error = forecast.error?.message ?? layer.error?.message ?? baseMap.error?.message ?? null;
 
   return (
@@ -133,7 +151,7 @@ export default function App() {
           </Suspense>
           {(layer.isFetching || baseMap.isLoading) && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0 }} />}
           <TitleBox layer={layerData} />
-          <Legend layer={layerData} aerodromes={display.showAerodromes && !!aerodromes.data?.features.length} />
+          <Legend layer={layerData} />
           <PointerInfo text={aerodromeText ? `${pointerText}
 ${aerodromeText}` : pointerText} />
           {!wide && (
