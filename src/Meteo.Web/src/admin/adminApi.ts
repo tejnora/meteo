@@ -34,6 +34,7 @@ export interface AdminStatus {
   autoUpdateEnabled: boolean;
   nextUpdateUtc: string | null;
   timeZone: string;
+  version: string;
   aerodromes: { running: boolean; count: number; importedUtc: string | null; wef: string | null; lastError: string | null; trigger: string | null };
 }
 

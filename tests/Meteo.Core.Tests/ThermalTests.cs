@@ -183,6 +183,101 @@ public class ThermalModelTests
         var f = new ThermalModel(Coarse, surf).Compute(hour, Array.Empty<int>());
         Assert.True(f.Convergence[1 * Coarse.Nx + 1] > 0.5e-3f, $"conv {f.Convergence[5]}");
     }
+
+    // ---- ICON-D2 detail fields ----------------------------------------------------------------------------------
+
+    /// <summary>A 0.02° source grid around the test area (like ICON-D2) and its window over <paramref name="area"/>.</summary>
+    private static LatLonWindow Window(GridDefinition area)
+    {
+        var source = new LatLonGrid(400, 200, 47.0, 10.0, 0.02, 0.02, new float[400 * 200]);
+        return LatLonWindow.Covering(source, area)!;
+    }
+
+    private static float[] DetailField(LatLonWindow w, Func<double, double, float> value)
+    {
+        var r = new float[w.Count];
+        for (int j = 0; j < w.Nj; j++)
+            for (int i = 0; i < w.Ni; i++)
+                r[j * w.Ni + i] = value(w.Lon0 + i * w.DLon, w.Lat0 + j * w.DLat);
+        return r;
+    }
+
+    private static double MeanWStar(ThermalFields f, Func<int, bool> column)
+    {
+        var v = new List<float>();
+        for (int j = 0; j < Fine.Ny; j++)
+            for (int i = 0; i < Fine.Nx; i++)
+                if (column(i) && float.IsFinite(f.WStar[j * Fine.Nx + i])) v.Add(f.WStar[j * Fine.Nx + i]);
+        return v.Average();
+    }
+
+    [Fact]
+    public void DetailHeatFluxPatternReachesTheThermals()
+    {
+        var surf = Surface((i, j) => (300f, Flat, Flat, 1f));
+        var w = Window(Coarse);
+        var (midLon, _) = UtmProjection.Zone33.Inverse(Coarse.X0 + 10_000, Coarse.Y0 + 10_000);
+        // the 5 km field is uniform; the full-resolution flux is strong in the west and weak in the east
+        var hour = Hour(d => d[FieldNames.Detail(FieldNames.SensibleHeat)] = DetailField(w, (lon, _) => lon < midLon ? 350f : 50f));
+        var model = new ThermalModel(Coarse, surf);
+
+        var withDetail = model.Compute(hour, Array.Empty<int>(), w);
+        double west = MeanWStar(withDetail, i => i < 8), east = MeanWStar(withDetail, i => i >= 12);
+        Assert.True(west > east * 1.5, $"west {west:0.00} east {east:0.00}");
+
+        // without the window (ICON-EU, old data) the 5 km field is used – uniform thermals
+        var coarseOnly = model.Compute(hour, Array.Empty<int>());
+        Assert.Equal(MeanWStar(coarseOnly, i => i < 8), MeanWStar(coarseOnly, i => i >= 12), 2);
+    }
+
+    [Fact]
+    public void CellsOutsideTheDetailWindowUseThe5KmFields()
+    {
+        var surf = Surface((i, j) => (300f, Flat, Flat, 1f));
+        // the window covers only the western half of the area (like the eastern edge outside ICON-D2)
+        var w = Window(new GridDefinition(Coarse.X0, Coarse.Y0, 1000, 8, 20));
+        var hour = Hour(d => d[FieldNames.Detail(FieldNames.SensibleHeat)] = DetailField(w, (_, _) => 0f));
+        var f = new ThermalModel(Coarse, surf).Compute(hour, Array.Empty<int>(), w);
+        Assert.Equal(0, MeanWStar(f, i => i < 4), 3);      // inside: no heat flux in the detail field
+        Assert.True(MeanWStar(f, i => i >= 15) > 1.0);     // outside: the 5 km field (200 W/m²)
+    }
+
+    [Fact]
+    public void DetailCloudBaseGivesCumulusOnlyWhereTheModelHasIt()
+    {
+        var surf = Surface((i, j) => (300f, Flat, Flat, 1f));
+        var w = Window(Coarse);
+        var (midLon, _) = UtmProjection.Zone33.Inverse(Coarse.X0 + 10_000, Coarse.Y0 + 10_000);
+        var hour = Hour(d =>
+        {
+            d[FieldNames.Detail(FieldNames.SensibleHeat)] = DetailField(w, (_, _) => 200f);
+            d[FieldNames.Detail(FieldNames.CuBase)] = DetailField(w, (lon, _) => lon < midLon ? 1500f : float.NaN);
+            d[FieldNames.Detail(FieldNames.CuFraction)] = DetailField(w, (lon, _) => lon < midLon ? 1f : 0f);
+        });
+        var f = new ThermalModel(Coarse, surf).Compute(hour, Array.Empty<int>(), w);
+        int west = 10 * Fine.Nx + 2, east = 10 * Fine.Nx + 17;
+        Assert.Equal(1500f, f.CloudBase[west], 1);
+        Assert.True(float.IsNaN(f.CloudBase[east]));       // dry air (td 8 °C): blue thermals
+    }
+}
+
+public class LatLonWindowTests
+{
+    [Fact]
+    public void CutKeepsTheModelValuesAndSamplesThem()
+    {
+        var values = Enumerable.Range(0, 400 * 200).Select(k => (float)k).ToArray();
+        var source = new LatLonGrid(400, 200, 47.0, 10.0, 0.02, 0.02, values);
+        var w = LatLonWindow.Covering(source, GridDefinition.CzechRepublic5Km)!;
+        Assert.InRange(w.Lon0, 11.5, 11.75);     // west edge of the area minus the margin
+        Assert.True(w.Lon0 + w.DLon * (w.Ni - 1) <= 18.0); // clipped to the source (ends at 17.98° E)
+        var cut = w.Cut(source);
+        int i = (int)Math.Round((w.Lon0 - 10.0) / 0.02), j = (int)Math.Round((w.Lat0 - 47.0) / 0.02);
+        Assert.Equal(values[j * 400 + i], cut[0]);
+        // exactly on a grid point the sample is the model value
+        Assert.Equal(cut[5 * w.Ni + 7], w.Sample(cut, w.Lon0 + 7 * w.DLon, w.Lat0 + 5 * w.DLat), 3);
+        Assert.True(float.IsNaN(w.Sample(cut, 5.0, 50.0)));
+    }
 }
 
 public class SolarEnergyTests

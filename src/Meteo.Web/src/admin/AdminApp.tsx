@@ -32,6 +32,11 @@ export default function AdminApp() {
         <Toolbar sx={{ gap: 1 }}>
           <Typography variant="h6" component="h1" sx={{ flex: 1, fontWeight: 600 }} noWrap>
             Meteo ČR – správa
+            {status.data && (
+              <Typography component="span" variant="body2" sx={{ ml: 1.5, opacity: 0.75 }}>
+                verze {status.data.version}
+              </Typography>
+            )}
           </Typography>
           <Button color="inherit" startIcon={<MapIcon />} href="/">
             Mapa

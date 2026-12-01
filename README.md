@@ -32,6 +32,9 @@ cd src/Meteo.Web && npm install && npm run dev   # klient na http://localhost:51
 dotnet publish src/Meteo.Api -c Release     # sestaví i klienta (npm run build → wwwroot); -p:SkipClientBuild=true přeskočí
 ```
 
+Nasazení na Linux: tag `vX.Y.Z` → GitHub Actions sestaví self-contained `linux-x64` a vydá GitHub Release, server si ho
+sám nainstaluje (`deploy/linux/meteo-update.sh`, časovač systemd). Postup v [deploy/linux/README.md](deploy/linux/README.md).
+
 - Veřejný přístup jen pro čtení. API: `GET /api/forecast` (dny, hodiny, vrstvy, stav aktualizace), `GET /api/basemap`
   (reliéf + hranice), `GET /api/layers/{id}?day=yyyy-MM-dd&hour=13` (hlavička + GeoJSON; `id` např. `FlightPlan`,
   `Wind-1500`), `GET /api/point?layer=&day=&hour=&lat=&lon=` (text hodnoty pod kurzorem).

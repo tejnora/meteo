@@ -3,3 +3,5 @@
 *.bz2 binary
 *.tif binary
 *.png binary
+*.sh text eol=lf
+deploy/linux/* text eol=lf

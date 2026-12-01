@@ -21,7 +21,8 @@ public sealed record AdminStatusDto(
     bool AutoUpdateEnabled,
     DateTime? NextUpdateUtc,
     string TimeZone,
-    AerodromeImportState Aerodromes);
+    AerodromeImportState Aerodromes,
+    string Version);
 
 public sealed record UpdateRecordDto(DateTime StartUtc, DateTime EndUtc, double DurationSeconds, bool Ok, string? Error, string Trigger, string? Models)
 {
@@ -97,6 +98,7 @@ internal sealed class AdminHandlers(AdminStore store, ForecastHost host, Aerodro
             auto,
             auto ? UpdateSchedule.NextRunUtc(schedule, DateTime.UtcNow, tz) : null,
             tz.Id,
-            aerodromes.State));
+            aerodromes.State,
+            AppInfo.Version));
     }
 }

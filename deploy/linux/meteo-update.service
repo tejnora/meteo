@@ -1,0 +1,11 @@
+[Unit]
+Description=Meteo CR - instalace posledni verze z GitHub Releases
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/opt/meteo
+
+[Service]
+Type=oneshot
+# GITHUB_TOKEN for a private repository, METEO_* overrides (see meteo-update.sh)
+EnvironmentFile=-/etc/meteo/update.env
+ExecStart=/opt/meteo/bin/meteo-update.sh

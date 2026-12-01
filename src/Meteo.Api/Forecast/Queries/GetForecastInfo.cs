@@ -8,7 +8,7 @@ public sealed record GetForecastInfoQuery : IQuery<ForecastInfoDto>;
 
 public sealed record ForecastInfoDto(
     long Version, DateTime? CreatedUtc, IReadOnlyList<ModelRunDto> Models, IReadOnlyList<DayDto> Days,
-    IReadOnlyList<LayerDto> Layers, double[] Bounds, double[] InnerBounds, UpdateState Update);
+    IReadOnlyList<LayerDto> Layers, double[] Bounds, double[] InnerBounds, UpdateState Update, string AppVersion);
 
 public sealed record ModelRunDto(string Model, DateTime RunUtc);
 public sealed record DayDto(DateOnly Date, string Label, IReadOnlyList<int> Hours);
@@ -30,7 +30,7 @@ internal sealed class GetForecastInfoHandler(ForecastHost host) : IQueryHandler<
             var (name, group) = LayerCatalog.Describe(k);
             return new LayerDto(LayerCatalog.Id(k), name, group, k.IsDaily);
         }).ToList();
-        return Task.FromResult(new ForecastInfoDto(host.Version, run?.CreatedUtc, models, days, layers, Bounds(svc.Options.Grid), InnerBounds(svc.Options.Grid), host.State));
+        return Task.FromResult(new ForecastInfoDto(host.Version, run?.CreatedUtc, models, days, layers, Bounds(svc.Options.Grid), InnerBounds(svc.Options.Grid), host.State, AppInfo.Version));
     }
 
     /// <summary>WGS84 bounding box [west, south, east, north] of the forecast grid.</summary>

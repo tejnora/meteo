@@ -31,6 +31,7 @@ export interface ForecastInfo {
   bounds: [number, number, number, number]; // west, south, east, north
   innerBounds: [number, number, number, number]; // largest lon/lat box inside the (skewed) UTM grid
   update: UpdateState;
+  appVersion: string; // server version (release tag)
 }
 
 export interface LegendItem {

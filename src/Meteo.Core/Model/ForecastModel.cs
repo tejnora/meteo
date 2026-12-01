@@ -28,6 +28,19 @@ public static class FieldNames
     /// <summary>Wind component at a height above mean sea level, map oriented (m/s). NaN below terrain.</summary>
     public static string WindU(int heightAmsl) => $"u{heightAmsl}m";
     public static string WindV(int heightAmsl) => $"v{heightAmsl}m";
+
+    /// <summary>
+    /// The same field in full model resolution on <see cref="ForecastRun.DetailWindow"/> (ICON-D2 hours only):
+    /// used by the thermal model instead of the 5 km field.
+    /// </summary>
+    public static string Detail(string name) => "hr." + name;
+
+    /// <summary>Fields kept in full ICON-D2 resolution for the thermal model.</summary>
+    public static readonly string[] DetailFields =
+    [
+        ModelTerrain, Temperature2m, Dewpoint2m, MixingHeight, DryConvTop, CuBase, CuFraction, Cape, CloudLow,
+        ShowerPrecip, Thunder, SensibleHeat, RadDirect, RadDiffuse,
+    ];
 }
 
 public sealed class ForecastOptions
@@ -53,6 +66,11 @@ public sealed class ForecastOptions
     /// <summary>Use these runs instead of searching the latest published ones (archive replays).</summary>
     public DateTime? IconD2Run { get; init; }
     public DateTime? IconEuRun { get; init; }
+    /// <summary>
+    /// Keep the thermal-relevant ICON-D2 fields in full model resolution (0.02°) next to the 5 km fields, so that thermals
+    /// are computed from them directly (about 3.4 MB more per ICON-D2 hour). False = everything from the 5 km grid.
+    /// </summary>
+    public bool KeepDetail { get; init; } = true;
     /// <summary>Folder for processed 5 km fields (not raw GRIB).</summary>
     public string CacheDirectory { get; init; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Meteo", "cache");
@@ -77,6 +95,8 @@ public sealed class ForecastRun
     public required GridDefinition Grid { get; init; }
     public required DateTime CreatedUtc { get; init; }
     public required IReadOnlyList<int> WindHeights { get; init; }
+    /// <summary>Window of the ICON-D2 lat/lon grid over the forecast area that holds the <see cref="FieldNames.Detail"/> fields; null = none.</summary>
+    public LatLonWindow? DetailWindow { get; init; }
     public List<ForecastHour> Hours { get; init; } = new();
 }
 

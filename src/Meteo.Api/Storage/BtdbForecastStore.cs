@@ -13,7 +13,7 @@ public sealed class BtdbForecastStore(MeteoDb db) : IForecastStore
 {
     internal const string IndexKey = "forecast.index";
 
-    private sealed record Index(DateTime CreatedUtc, GridDefinition Grid, int[] WindHeights);
+    private sealed record Index(DateTime CreatedUtc, GridDefinition Grid, int[] WindHeights, LatLonWindow? DetailWindow = null);
 
     public void Save(ForecastRun run)
     {
@@ -22,7 +22,7 @@ public sealed class BtdbForecastStore(MeteoDb db) : IForecastStore
         {
             ValidUtc = h.ValidUtc, Model = h.Model, RunUtc = h.RunUtc, Fields = FieldSerializer.ToBytes(h.Fields),
         }).ToList();
-        var index = JsonSerializer.Serialize(new Index(run.CreatedUtc, run.Grid, run.WindHeights.ToArray()));
+        var index = JsonSerializer.Serialize(new Index(run.CreatedUtc, run.Grid, run.WindHeights.ToArray(), run.DetailWindow));
 
         db.Write(tr =>
         {
@@ -36,7 +36,7 @@ public sealed class BtdbForecastStore(MeteoDb db) : IForecastStore
     public ForecastRun? Load() => db.Read(tr =>
     {
         if (MeteoDb.GetSetting(tr, IndexKey) is not { } json || JsonSerializer.Deserialize<Index>(json) is not { } idx) return null;
-        var run = new ForecastRun { Grid = idx.Grid, CreatedUtc = idx.CreatedUtc, WindHeights = idx.WindHeights };
+        var run = new ForecastRun { Grid = idx.Grid, CreatedUtc = idx.CreatedUtc, WindHeights = idx.WindHeights, DetailWindow = idx.DetailWindow };
         foreach (var r in tr.GetRelation<IForecastHourTable>().ListById())
             run.Hours.Add(new ForecastHour
             {

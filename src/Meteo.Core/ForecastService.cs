@@ -126,7 +126,7 @@ public sealed class ForecastService : IDisposable
     public Physics.ThermalFields GetThermal(ForecastHour hour)
     {
         if (_thermalCache.TryGetValue(hour.ValidUtc, out var f)) return f;
-        f = _thermal.Value.Compute(hour, Current?.WindHeights ?? Options.WindHeights);
+        f = _thermal.Value.Compute(hour, Current?.WindHeights ?? Options.WindHeights, Current?.DetailWindow);
         if (_thermalCache.Count > 24)
             foreach (var old in _thermalCache.Keys.OrderBy(k => Math.Abs((k - hour.ValidUtc).TotalHours)).Skip(12).ToList())
                 _thermalCache.TryRemove(old, out _);

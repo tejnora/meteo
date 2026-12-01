@@ -49,6 +49,10 @@ public sealed class ThermalFields
 /// <item>Top / base: dry convection top from the model (htop_dc), cumulus base from the model shallow-convection base or the
 /// lifting condensation level 125 m·(T−Td); cumulus where the base lies below the thermal top.</item>
 /// </list>
+/// ICON-D2 hours carry the thermal-relevant fields also in full model resolution (0.02°, <see cref="ForecastRun.DetailWindow"/>):
+/// then the 1 km inputs are sampled directly from them and the diagnostics are evaluated per 1 km cell, so the ~2 km
+/// structure of the model (ridges, valleys, local showers) is kept instead of being averaged to 5 km first. Cells outside
+/// the window (east of ICON-D2) and ICON-EU hours use the 5 km fields.
 /// These are heuristics comparable to BLIPMAP/RASP-style products, not a high-resolution model.
 /// </summary>
 public sealed class ThermalModel
@@ -58,6 +62,9 @@ public sealed class ThermalModel
     private readonly SurfaceData _s;
     private readonly double[] _lat, _lon;          // fine cell centres
     private readonly float[] _alb5, _eff5;          // 5 km box means of fine albedo / efficiency
+    private readonly float[] _alb3, _eff3;          // 3 km box means – the land-use scale of ICON-D2 detail fields
+    private readonly Lock _weightsLock = new();
+    private (LatLonWindow Window, int[] Index, float[] Tx, float[] Ty)? _weights; // fine cell → window bilinear weights
 
     public ThermalModel(GridDefinition coarse, SurfaceData surface)
     {
@@ -75,12 +82,15 @@ public sealed class ThermalModel
         int r = (int)Math.Round(coarse.CellSize / g.CellSize / 2); // half window → 5 km box
         _alb5 = BoxMean(surface.Albedo, g, r);
         _eff5 = BoxMean(surface.Efficiency, g, r);
+        _alb3 = BoxMean(surface.Albedo, g, 1);
+        _eff3 = BoxMean(surface.Efficiency, g, 1);
     }
 
     public GridDefinition Grid => _s.Grid;
     public SurfaceData Surface => _s;
 
-    public ThermalFields Compute(ForecastHour hour, IReadOnlyList<int> windHeights)
+    /// <param name="detail">Window of the full-resolution ICON-D2 fields of the forecast (null = 5 km fields only).</param>
+    public ThermalFields Compute(ForecastHour hour, IReadOnlyList<int> windHeights, LatLonWindow? detail = null)
     {
         var g = _s.Grid;
         int n = g.Nx * g.Ny, nc = _coarse.Nx * _coarse.Ny;
@@ -107,51 +117,47 @@ public sealed class ThermalModel
         var ccC = new float[nc];
         var stC = new float[nc];
         for (int k = 0; k < nc; k++)
-        {
-            float gnd = hsurf[k];
-            float top = float.IsFinite(htop[k]) && htop[k] > gnd + 30 ? htop[k]
-                      : float.IsFinite(mh[k]) ? gnd + Math.Min(mh[k], 500) : gnd;   // no dry convection diagnosed → shallow mixing only
-            topC[k] = top;
-
-            float lcl = gnd + 125f * Math.Max(0, t2[k] - td2[k]);
-            // the model convective cloud base counts as a cumulus base only near the top of the thermals; ICON-EU "hbas_con"
-            // also reports bases of mid/high-level (elevated) convection, e.g. 7–9 km, which have nothing to do with thermals
-            bool modelCu = float.IsFinite(cuBaseM[k]) && cuFrac[k] > 0.2f && cuBaseM[k] <= top + 500f && cuBaseM[k] > gnd;
-            float bas = modelCu ? cuBaseM[k] : lcl;
-            float cu = modelCu ? 1f : Math.Clamp((top - lcl) / 200f, 0f, 1f); // LCL below the thermal top → cumulus
-            baseC[k] = bas;
-            cuC[k] = cu;
-
-            float od = Math.Clamp((cape[k] - 100f) / 700f, 0f, 1f) * (0.5f + 0.5f * cu);
-            if (shower[k] > 0.1f) od = Math.Max(od, 0.7f);
-            if (thunder[k] > 0f) od = 1f;
-            odC[k] = float.IsFinite(od) ? od : 0f;
-
-            float sp = cu * Math.Clamp((clcl[k] - 30f) / 50f, 0f, 1f);
-            spC[k] = float.IsFinite(sp) ? sp : 0f;
-
-            float cc = cu * Math.Clamp(clcl[k] / 100f, 0f, 1f);
-            ccC[k] = float.IsFinite(cc) ? cc : 0f;
-            stC[k] = thunder[k] > 0f ? 1f : shower[k] > 0.1f ? 0.7f : 0f;
-        }
+            (topC[k], baseC[k], cuC[k], odC[k], spC[k], ccC[k], stC[k]) =
+                Diagnose(hsurf[k], htop[k], mh[k], t2[k], td2[k], cuBaseM[k], cuFrac[k], cape[k], clcl[k], shower[k], thunder[k]);
 
         // Boundary-layer mean wind (map oriented) from the 10 m wind and the levels inside the mixed layer.
         var (ubl, vbl) = BoundaryLayerWind(hour, windHeights, hsurf, topC);
         var conv = Convergence(ubl, vbl);
 
         // ---- fine (1 km) fields ----
-        var shf = Up(C(FieldNames.SensibleHeat));
-        var dir = Up(C(FieldNames.RadDirect));
-        var dif = Up(C(FieldNames.RadDiffuse));
-        var t2f = Up(t2);
-        var hsurfF = Up(hsurf);
-        var topF0 = Up(topC);
-        var baseF = Up(baseC);
-        var cuF = Up(cuC);
-        var odF = Up(odC);
-        var spF = Up(spC);
-        var ccF = Up(ccC);
-        var stF = Up(stC);
+        // ICON-D2 detail: inputs sampled from the full-resolution model fields, diagnostics per 1 km cell;
+        // otherwise the 5 km diagnostics are upsampled
+        bool useDetail = detail != null && hour.Get(FieldNames.Detail(FieldNames.SensibleHeat)) is { } probe && probe.Length == detail.Count;
+        float[] Fine(string name, float[] coarse) => useDetail ? FromDetail(hour.Get(FieldNames.Detail(name)), detail!, Up(coarse)) : Up(coarse);
+        var shf = Fine(FieldNames.SensibleHeat, C(FieldNames.SensibleHeat));
+        var dir = Fine(FieldNames.RadDirect, C(FieldNames.RadDirect));
+        var dif = Fine(FieldNames.RadDiffuse, C(FieldNames.RadDiffuse));
+        var t2f = Fine(FieldNames.Temperature2m, t2);
+        var hsurfF = Fine(FieldNames.ModelTerrain, hsurf);
+        float[] topF0, baseF, cuF, odF, spF, ccF, stF;
+        if (useDetail)
+        {
+            var td2F = Fine(FieldNames.Dewpoint2m, td2);
+            var mhF = Fine(FieldNames.MixingHeight, mh);
+            var htopF = Fine(FieldNames.DryConvTop, htop);
+            var cuBaseF = Fine(FieldNames.CuBase, cuBaseM);
+            var cuFracF = Fine(FieldNames.CuFraction, cuFrac);
+            var capeF = Fine(FieldNames.Cape, cape);
+            var clclF = Fine(FieldNames.CloudLow, clcl);
+            var showerF = Fine(FieldNames.ShowerPrecip, shower);
+            var thunderF = Fine(FieldNames.Thunder, thunder);
+            topF0 = new float[n]; baseF = new float[n]; cuF = new float[n]; odF = new float[n]; spF = new float[n]; ccF = new float[n]; stF = new float[n];
+            for (int k = 0; k < n; k++)
+                (topF0[k], baseF[k], cuF[k], odF[k], spF[k], ccF[k], stF[k]) =
+                    Diagnose(hsurfF[k], htopF[k], mhF[k], t2f[k], td2F[k], cuBaseF[k], cuFracF[k], capeF[k], clclF[k], showerF[k], thunderF[k]);
+        }
+        else
+        {
+            topF0 = Up(topC); baseF = Up(baseC); cuF = Up(cuC); odF = Up(odC); spF = Up(spC); ccF = Up(ccC); stF = Up(stC);
+        }
+        // the model surface flux already contains the land use of its own resolution: compare the 1 km land use with that scale
+        var albRef = useDetail ? _alb3 : _alb5;
+        var effRef = useDetail ? _eff3 : _eff5;
         var uF = Up(ubl);
         var vF = Up(vbl);
 
@@ -182,10 +188,10 @@ public sealed class ThermalModel
                 // energy reaching the terrain: model radiation (already reduced by all cloud layers) projected on the slope
                 radiation[k] = (float)(dirSlope + difSlope);
                 double absSlope = (1 - _s.Albedo[k]) * (dirSlope + difSlope);
-                double absFlat = (1 - _alb5[k]) * (dir[k] + dif[k]);
+                double absFlat = (1 - albRef[k]) * (dir[k] + dif[k]);
                 factor = absFlat > 5 ? Math.Clamp(absSlope / absFlat, 0, 2.5) : 1;
             }
-            double effRatio = _eff5[k] > 0.05 ? _s.Efficiency[k] / _eff5[k] : 0;
+            double effRatio = effRef[k] > 0.05 ? _s.Efficiency[k] / effRef[k] : 0;
             double h = Math.Max(0, shf[k]) * factor * effRatio;
             heat[k] = (float)h;
 
@@ -253,6 +259,81 @@ public sealed class ThermalModel
     }
 
     // ---- helpers -------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Point diagnostics from the model fields of one cell (5 km cell or 1 km cell with detail inputs):
+    /// thermal top, cloud base, cumulus 0..1, overdevelopment, spreading, cumulus cover and storm index.
+    /// </summary>
+    private static (float Top, float Base, float Cu, float Od, float Sp, float Cc, float St) Diagnose(
+        float gnd, float htop, float mh, float t2, float td2, float cuBaseM, float cuFrac, float cape, float clcl, float shower, float thunder)
+    {
+        float top = float.IsFinite(htop) && htop > gnd + 30 ? htop
+                  : float.IsFinite(mh) ? gnd + Math.Min(mh, 500) : gnd;   // no dry convection diagnosed → shallow mixing only
+
+        float lcl = gnd + 125f * Math.Max(0, t2 - td2);
+        // the model convective cloud base counts as a cumulus base only near the top of the thermals; ICON-EU "hbas_con"
+        // also reports bases of mid/high-level (elevated) convection, e.g. 7–9 km, which have nothing to do with thermals
+        bool modelCu = float.IsFinite(cuBaseM) && cuFrac > 0.2f && cuBaseM <= top + 500f && cuBaseM > gnd;
+        float bas = modelCu ? cuBaseM : lcl;
+        float cu = modelCu ? 1f : Math.Clamp((top - lcl) / 200f, 0f, 1f); // LCL below the thermal top → cumulus
+
+        float od = Math.Clamp((cape - 100f) / 700f, 0f, 1f) * (0.5f + 0.5f * cu);
+        if (shower > 0.1f) od = Math.Max(od, 0.7f);
+        if (thunder > 0f) od = 1f;
+
+        float sp = cu * Math.Clamp((clcl - 30f) / 50f, 0f, 1f);
+        float cc = cu * Math.Clamp(clcl / 100f, 0f, 1f);
+        float st = thunder > 0f ? 1f : shower > 0.1f ? 0.7f : 0f;
+        return (top, bas, cu, float.IsFinite(od) ? od : 0f, float.IsFinite(sp) ? sp : 0f, float.IsFinite(cc) ? cc : 0f, st);
+    }
+
+    /// <summary>
+    /// Fine cells inside the detail window: bilinear sample of the full-resolution values (missing corners are skipped,
+    /// so "no value" fields like the cumulus base stay NaN only where all corners are NaN); outside: the fallback.
+    /// </summary>
+    private float[] FromDetail(float[]? values, LatLonWindow window, float[] fallback)
+    {
+        if (values is null || values.Length != window.Count) return fallback;
+        var (index, tx, ty) = Weights(window);
+        var r = fallback; // Up() returns a new array
+        int ni = window.Ni;
+        for (int k = 0; k < r.Length; k++)
+        {
+            int i = index[k];
+            if (i < 0) continue;
+            double s = 0, w = 0;
+            void Add(int q, double wt)
+            {
+                float v = values[q];
+                if (float.IsFinite(v) && wt > 0) { s += v * wt; w += wt; }
+            }
+            double x = tx[k], y = ty[k];
+            Add(i, (1 - x) * (1 - y)); Add(i + 1, x * (1 - y)); Add(i + ni, (1 - x) * y); Add(i + ni + 1, x * y);
+            r[k] = w > 0 ? (float)(s / w) : float.NaN;
+        }
+        return r;
+    }
+
+    /// <summary>For each fine cell the window cell index of its lower-left corner and the bilinear weights (-1 = outside).</summary>
+    private (int[] Index, float[] Tx, float[] Ty) Weights(LatLonWindow window)
+    {
+        lock (_weightsLock)
+        {
+            if (_weights is { } c && c.Window == window) return (c.Index, c.Tx, c.Ty);
+            int n = _lat.Length;
+            var index = new int[n]; var tx = new float[n]; var ty = new float[n];
+            for (int k = 0; k < n; k++)
+            {
+                double fi = (_lon[k] - window.Lon0) / window.DLon, fj = (_lat[k] - window.Lat0) / window.DLat;
+                int i0 = (int)Math.Floor(fi), j0 = (int)Math.Floor(fj);
+                bool inside = i0 >= 0 && j0 >= 0 && i0 < window.Ni - 1 && j0 < window.Nj - 1;
+                index[k] = inside ? j0 * window.Ni + i0 : -1;
+                tx[k] = (float)(fi - i0); ty[k] = (float)(fj - j0);
+            }
+            _weights = (window, index, tx, ty);
+            return (index, tx, ty);
+        }
+    }
 
     private (float[] U, float[] V) BoundaryLayerWind(ForecastHour hour, IReadOnlyList<int> heights, float[] hsurf, float[] top)
     {

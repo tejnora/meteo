@@ -1,0 +1,11 @@
+[Unit]
+Description=Meteo CR - kontrola nove verze kazdych 15 minut
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

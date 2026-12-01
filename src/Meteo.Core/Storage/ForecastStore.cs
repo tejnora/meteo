@@ -23,7 +23,7 @@ public sealed class ForecastStore : IForecastStore
     private string ForecastDir => Path.Combine(_root, "forecast");
     private string StaticDir => Path.Combine(_root, "static");
 
-    private sealed record Index(DateTime CreatedUtc, GridDefinition Grid, int[] WindHeights, List<HourEntry> Hours);
+    private sealed record Index(DateTime CreatedUtc, GridDefinition Grid, int[] WindHeights, List<HourEntry> Hours, LatLonWindow? DetailWindow = null);
     private sealed record HourEntry(DateTime ValidUtc, string Model, DateTime RunUtc);
 
     public void Save(ForecastRun run)
@@ -32,7 +32,7 @@ public sealed class ForecastStore : IForecastStore
         foreach (var h in run.Hours)
             WriteFields(Path.Combine(ForecastDir, h.ValidUtc.ToString("yyyyMMddHH", CultureInfo.InvariantCulture) + ".bin"), h.Fields);
         var idx = new Index(run.CreatedUtc, run.Grid, run.WindHeights.ToArray(),
-            run.Hours.Select(h => new HourEntry(h.ValidUtc, h.Model, h.RunUtc)).ToList());
+            run.Hours.Select(h => new HourEntry(h.ValidUtc, h.Model, h.RunUtc)).ToList(), run.DetailWindow);
         File.WriteAllText(Path.Combine(ForecastDir, "index.json"), JsonSerializer.Serialize(idx, new JsonSerializerOptions { WriteIndented = true }));
     }
 
@@ -42,7 +42,7 @@ public sealed class ForecastStore : IForecastStore
         if (!File.Exists(idxPath)) return null;
         var idx = JsonSerializer.Deserialize<Index>(File.ReadAllText(idxPath));
         if (idx is null) return null;
-        var run = new ForecastRun { Grid = idx.Grid, CreatedUtc = idx.CreatedUtc, WindHeights = idx.WindHeights };
+        var run = new ForecastRun { Grid = idx.Grid, CreatedUtc = idx.CreatedUtc, WindHeights = idx.WindHeights, DetailWindow = idx.DetailWindow };
         foreach (var e in idx.Hours)
         {
             var path = Path.Combine(ForecastDir, e.ValidUtc.ToString("yyyyMMddHH", CultureInfo.InvariantCulture) + ".bin");

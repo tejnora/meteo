@@ -192,6 +192,11 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1, fontSize: 11 }}>
         Data: Deutscher Wetterdienst (ICON). Letiště: AIP ČR, ŘLP ČR. Reliéf: Copernicus GLO-90 DEM. Hranice: Natural Earth.
       </Typography>
+      {info?.appVersion && (
+        <Typography variant="caption" color="text.disabled" component="p" sx={{ mt: 0.5, fontSize: 10 }}>
+          verze {info.appVersion}
+        </Typography>
+      )}
     </Box>
   );
 }

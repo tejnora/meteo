@@ -19,7 +19,13 @@ public sealed class ForecastBuilder
     private readonly IForecastStore _store;
     private readonly Resampler _resampler;
     private readonly Func<DateTime> _utcNow;
-    private readonly ConcurrentDictionary<(string Model, DateTime Run, string Var, int Lead), float[]> _accumulated = new();
+    private readonly ConcurrentDictionary<(string Model, DateTime Run, string Var, int Lead), (float[] Coarse, float[]? Detail)> _accumulated = new();
+    private readonly Lock _windowLock = new();
+    private LatLonWindow? _detailWindow;
+
+    /// <summary>Static (time-invariant) fields are reused for this long, then downloaded again.</summary>
+    private static readonly TimeSpan StaticMaxAge = TimeSpan.FromDays(30);
+    private static readonly DateTime Epoch = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     public ForecastBuilder(ForecastOptions options, DwdOpenDataClient client, IForecastStore store, Func<DateTime>? utcNow = null)
     {
@@ -104,6 +110,8 @@ public sealed class ForecastBuilder
             run.Hours.Add(hour);
         }
 
+        if (_detailWindow != null && run.Hours.Any(h => h.Fields.ContainsKey(FieldNames.Detail(FieldNames.SensibleHeat))))
+            run = new ForecastRun { Grid = run.Grid, CreatedUtc = run.CreatedUtc, WindHeights = run.WindHeights, DetailWindow = _detailWindow, Hours = run.Hours };
         _store.Save(run);
         Report(progress, $"Hotovo: {run.Hours.Count} hodin, staženo {_client.BytesDownloaded / 1_048_576} MB", total, total);
         return run;
@@ -175,6 +183,7 @@ public sealed class ForecastBuilder
         public required int SurfaceHalfLevel { get; init; }      // index of the lowest half level (= ground)
         public required Dictionary<int, float[]> Hhl { get; init; } // half level -> height AMSL on our grid
         public required List<int> NeededLevels { get; init; }    // full model levels to download
+        public float[]? DetailGround { get; init; }              // model terrain in full resolution (ICON-D2, detail window)
         public float[] FullHeight(int level) // full level k lies between half levels k and k+1
         {
             var a = Hhl[level]; var b = Hhl[level + 1];
@@ -189,16 +198,21 @@ public sealed class ForecastBuilder
     {
         int maxH = _opt.WindHeights.Count > 0 ? _opt.WindHeights.Max() : 0;
         string key = $"{model.Directory}_hhl_{_opt.Grid.CellSize:0}m_{maxH}";
+        bool wantDetail = _opt.KeepDetail && model.Directory == "icon-d2";
         var cached = _store.LoadStatic(key);
-        var cacheFile = Path.Combine(_opt.CacheDirectory, "static", key + ".bin");
-        bool fresh = cached != null && File.GetLastWriteTimeUtc(cacheFile) > DateTime.UtcNow.AddDays(-30);
-
+        // the time of saving is stored with the fields ("meta" = [surface level, days since 2000-01-01]), so it works for
+        // any store - a file date exists only in the file store
+        bool fresh = cached != null && cached.TryGetValue("meta", out var meta) && meta.Length >= 2
+                     && _utcNow() - Epoch.AddDays(meta[1]) < StaticMaxAge
+                     && (!wantDetail || cached.ContainsKey("hrground"));
         Dictionary<int, float[]> hhl;
         int surface;
+        float[]? detailGround = null;
         if (fresh)
         {
             surface = (int)cached!["meta"][0];
             hhl = cached.Where(kv => kv.Key.StartsWith("hhl")).ToDictionary(kv => int.Parse(kv.Key[3..]), kv => kv.Value);
+            detailGround = cached.GetValueOrDefault("hrground");
         }
         else
         {
@@ -216,7 +230,9 @@ public sealed class ForecastBuilder
             for (int k = surface; k >= 1; k--)
             {
                 var f = await _client.GetFieldAsync(model.TimeInvariantUrl(runUtc, k, "hhl"), ct);
-                hhl[k] = _resampler.Resample(LatLonGrid.FromGrib(f));
+                var src = LatLonGrid.FromGrib(f);
+                hhl[k] = _resampler.Resample(src);
+                if (k == surface && wantDetail && WindowFor(src) is { } win) detailGround = win.Cut(src);
                 if (k < surface)
                 {
                     var full = new VerticalInfo { SurfaceHalfLevel = surface, Hhl = hhl, NeededLevels = new() }.FullHeight(k);
@@ -224,7 +240,8 @@ public sealed class ForecastBuilder
                 }
             }
             var save = hhl.ToDictionary(kv => "hhl" + kv.Key, kv => kv.Value);
-            save["meta"] = new float[] { surface };
+            save["meta"] = new float[] { surface, (float)(_utcNow() - Epoch).TotalDays };
+            if (detailGround != null) save["hrground"] = detailGround;
             _store.SaveStatic(key, save);
         }
 
@@ -276,7 +293,13 @@ public sealed class ForecastBuilder
                 }
             }
         }
-        return new VerticalInfo { SurfaceHalfLevel = surface, Hhl = hhl, NeededLevels = needed.ToList() };
+        return new VerticalInfo { SurfaceHalfLevel = surface, Hhl = hhl, NeededLevels = needed.ToList(), DetailGround = detailGround };
+    }
+
+    /// <summary>The detail window (forecast area on the ICON-D2 grid), fixed by the first ICON-D2 field seen.</summary>
+    private LatLonWindow? WindowFor(LatLonGrid src)
+    {
+        lock (_windowLock) return _detailWindow ??= LatLonWindow.Covering(src, _opt.Grid);
     }
 
     // ---- one forecast hour ---------------------------------------------------------------------------
@@ -286,7 +309,18 @@ public sealed class ForecastBuilder
     {
         var fields = new ConcurrentDictionary<string, float[]>();
         var raw = new ConcurrentDictionary<string, LatLonGrid>();
-
+        bool detail = _opt.KeepDetail && m.Directory == "icon-d2";
+        // detail: the field cut out of the model grid without resampling (ICON-D2 only), stored as FieldNames.Detail(name)
+        void Detail(string name, LatLonGrid g, Func<float, float> convert)
+        {
+            if (!detail || WindowFor(g) is not { } win) return;
+            var d = win.Cut(g);
+            for (int i = 0; i < d.Length; i++) d[i] = convert(d[i]);
+            fields[FieldNames.Detail(name)] = d;
+        }
+        static float Same(float v) => v;
+        static float Celsius(float v) => v - 273.15f;
+        static float PositiveOrNaN(float v) => v > 0 ? v : float.NaN;
         async Task Single(string variable, int ld, Action<LatLonGrid> use)
         {
             var f = await _client.GetFieldAsync(m.SingleLevelUrl(run, ld, variable), ct);
@@ -296,33 +330,40 @@ public sealed class ForecastBuilder
 
         var tasks = new List<Task>
         {
-            Single("clcl", lead, g => fields[FieldNames.CloudLow] = _resampler.ResampleMean(g)),
+            Single("clcl", lead, g => { fields[FieldNames.CloudLow] = _resampler.ResampleMean(g); Detail(FieldNames.CloudLow, g, Same); }),
             Single("clcm", lead, g => fields[FieldNames.CloudMid] = _resampler.ResampleMean(g)),
             Single("clch", lead, g => fields[FieldNames.CloudHigh] = _resampler.ResampleMean(g)),
             Single("u_10m", lead, g => fields[FieldNames.WindU10] = _resampler.Resample(g)),
             Single("v_10m", lead, g => fields[FieldNames.WindV10] = _resampler.Resample(g)),
-            Single("t_2m", lead, g => fields[FieldNames.Temperature2m] = KelvinToCelsius(_resampler.ResampleMean(g))),
+            Single("t_2m", lead, g => { fields[FieldNames.Temperature2m] = KelvinToCelsius(_resampler.ResampleMean(g)); Detail(FieldNames.Temperature2m, g, Celsius); }),
             Single("ww", lead, g => raw["ww"] = g),
-            Single("td_2m", lead, g => fields[FieldNames.Dewpoint2m] = KelvinToCelsius(_resampler.ResampleMean(g))),
-            Single("mh", lead, g => fields[FieldNames.MixingHeight] = _resampler.ResampleMean(g)),
-            Single("cape_ml", lead, g => fields[FieldNames.Cape] = _resampler.ResampleMean(g)),
-            Single("htop_dc", lead, g => fields[FieldNames.DryConvTop] = _resampler.ResampleMeanWhere(g, v => v > 0)),
+            Single("td_2m", lead, g => { fields[FieldNames.Dewpoint2m] = KelvinToCelsius(_resampler.ResampleMean(g)); Detail(FieldNames.Dewpoint2m, g, Celsius); }),
+            Single("mh", lead, g => { fields[FieldNames.MixingHeight] = _resampler.ResampleMean(g); Detail(FieldNames.MixingHeight, g, Same); }),
+            Single("cape_ml", lead, g => { fields[FieldNames.Cape] = _resampler.ResampleMean(g); Detail(FieldNames.Cape, g, Same); }),
+            Single("htop_dc", lead, g =>
+            {
+                fields[FieldNames.DryConvTop] = _resampler.ResampleMeanWhere(g, v => v > 0);
+                Detail(FieldNames.DryConvTop, g, PositiveOrNaN);
+            }),
             Single(m.CloudBaseVariable, lead, g =>
             {
                 fields[FieldNames.CuFraction] = _resampler.ResampleFraction(g, v => v > 0);
                 fields[FieldNames.CuBase] = _resampler.ResampleMeanWhere(g, v => v > 0);
+                Detail(FieldNames.CuFraction, g, v => v > 0 ? 1f : 0f);
+                Detail(FieldNames.CuBase, g, PositiveOrNaN);
             }),
         };
 
         // Accumulated (tot_prec) and since-start averaged (radiation, heat flux) fields: the value of the previous hour is
         // derived from two consecutive steps. Resampled steps are cached so consecutive hours download each step once.
-        async Task<float[]> Step(string variable, int ld)
+        async Task<(float[] Coarse, float[]? Detail)> Step(string variable, int ld)
         {
-            if (ld <= 0) return new float[_opt.Grid.Nx * _opt.Grid.Ny];
+            if (ld <= 0) return (new float[_opt.Grid.Nx * _opt.Grid.Ny], detail && _detailWindow is { } w0 ? new float[w0.Count] : null);
             var key = (m.Directory, run, variable, ld);
             if (_accumulated.TryGetValue(key, out var cached)) return cached;
             var f = await _client.GetFieldAsync(m.SingleLevelUrl(run, ld, variable), ct);
-            var a = _resampler.ResampleMean(LatLonGrid.FromGrib(f));
+            var g = LatLonGrid.FromGrib(f);
+            (float[] Coarse, float[]? Detail) a = (_resampler.ResampleMean(g), detail && WindowFor(g) is { } win ? win.Cut(g) : null);
             _accumulated[key] = a;
             tick();
             return a;
@@ -330,21 +371,28 @@ public sealed class ForecastBuilder
         // Previous published step: 1 h back, beyond the hourly range of ICON-EU (+78 h) 3 h back.
         int prev = m.PreviousLead(lead);
         float span = lead - prev;
-        async Task<float[]> HourlyMean(string variable)  // average since start → mean over the previous step
+        static float[]? Combine(float[]? a1, float[]? a0, Func<float, float, float> f)
         {
-            var a1 = await Step(variable, lead);
-            var a0 = await Step(variable, prev);
+            if (a1 is null || a0 is null || a1.Length != a0.Length) return null;
             var r = new float[a1.Length];
-            for (int i = 0; i < r.Length; i++) r[i] = (a1[i] * lead - a0[i] * prev) / span;
+            for (int i = 0; i < r.Length; i++) r[i] = f(a1[i], a0[i]);
             return r;
         }
-        async Task<float[]> HourlySum(string variable)   // accumulated since start → mean hourly rate over the previous step
+        // average since start -> mean over the previous step (both resolutions)
+        async Task<(float[] Coarse, float[]? Detail)> HourlyMean(string variable)
         {
             var a1 = await Step(variable, lead);
             var a0 = await Step(variable, prev);
-            var r = new float[a1.Length];
-            for (int i = 0; i < r.Length; i++) r[i] = Math.Max(0, a1[i] - a0[i]) / span;
-            return r;
+            Func<float, float, float> f = (x1, x0) => (x1 * lead - x0 * prev) / span;
+            return (Combine(a1.Coarse, a0.Coarse, f)!, Combine(a1.Detail, a0.Detail, f));
+        }
+        // accumulated since start -> mean hourly rate over the previous step
+        async Task<(float[] Coarse, float[]? Detail)> HourlySum(string variable)
+        {
+            var a1 = await Step(variable, lead);
+            var a0 = await Step(variable, prev);
+            Func<float, float, float> f = (x1, x0) => Math.Max(0, x1 - x0) / span;
+            return (Combine(a1.Coarse, a0.Coarse, f)!, Combine(a1.Detail, a0.Detail, f));
         }
         var precTask = HourlySum("tot_prec");
         var dirTask = HourlyMean("aswdir_s");
@@ -368,14 +416,20 @@ public sealed class ForecastBuilder
         await Task.WhenAll(tasks);
 
         // Precipitation of the previous hour, area-averaged.
-        var prec = precTask.Result;
+        var prec = precTask.Result.Coarse;
         fields[FieldNames.Precip] = prec;
-
         // Surface energy: radiation is positive downwards; DWD heat flux is positive downwards, so negate (upward = thermals).
-        fields[FieldNames.RadDirect] = dirTask.Result.Select(v => Math.Max(0, v)).ToArray();
-        fields[FieldNames.RadDiffuse] = difTask.Result.Select(v => Math.Max(0, v)).ToArray();
-        fields[FieldNames.SensibleHeat] = shfTask.Result.Select(v => -v).ToArray();
+        fields[FieldNames.RadDirect] = dirTask.Result.Coarse.Select(v => Math.Max(0, v)).ToArray();
+        fields[FieldNames.RadDiffuse] = difTask.Result.Coarse.Select(v => Math.Max(0, v)).ToArray();
+        fields[FieldNames.SensibleHeat] = shfTask.Result.Coarse.Select(v => -v).ToArray();
         fields[FieldNames.ModelTerrain] = (float[])vi.Hhl[vi.SurfaceHalfLevel].Clone();
+        if (detail && shfTask.Result.Detail is { } shfD && dirTask.Result.Detail is { } dirD && difTask.Result.Detail is { } difD)
+        {
+            fields[FieldNames.Detail(FieldNames.RadDirect)] = dirD.Select(v => Math.Max(0, v)).ToArray();
+            fields[FieldNames.Detail(FieldNames.RadDiffuse)] = difD.Select(v => Math.Max(0, v)).ToArray();
+            fields[FieldNames.Detail(FieldNames.SensibleHeat)] = shfD.Select(v => -v).ToArray();
+            if (vi.DetailGround is { } dg && dg.Length == shfD.Length) fields[FieldNames.Detail(FieldNames.ModelTerrain)] = (float[])dg.Clone();
+        }
 
         // Convective weather from WW (significant weather, WMO 4677 subset used by ICON).
         var ww = raw["ww"];
@@ -386,6 +440,21 @@ public sealed class ForecastBuilder
             shower[i] = float.IsNaN(prec[i]) ? float.NaN : (showerFrac[i] > 0 ? prec[i] : 0f);
         fields[FieldNames.ShowerPrecip] = shower;
         fields[FieldNames.Thunder] = thunder;
+        if (detail && precTask.Result.Detail is { } precD && WindowFor(ww) is { } wwin)
+        {
+            var wwD = wwin.Cut(ww);
+            var showerD = new float[wwD.Length];
+            var thunderD = new float[wwD.Length];
+            for (int i = 0; i < wwD.Length; i++)
+            {
+                float v = wwD[i];
+                bool convective = (v >= 80 && v <= 90) || v >= 95;
+                showerD[i] = float.IsNaN(precD[i]) ? float.NaN : convective ? precD[i] : 0f;
+                thunderD[i] = v >= 95 ? 1f : 0f;
+            }
+            fields[FieldNames.Detail(FieldNames.ShowerPrecip)] = showerD;
+            fields[FieldNames.Detail(FieldNames.Thunder)] = thunderD;
+        }
 
         // Winds: rotate to map orientation, interpolate model levels to heights AMSL.
         var u10 = fields[FieldNames.WindU10]; var v10 = fields[FieldNames.WindV10];

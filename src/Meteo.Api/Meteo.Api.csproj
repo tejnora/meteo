@@ -5,6 +5,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Meteo.Api</RootNamespace>
+    <!-- the release workflow overrides it with the tag (v1.2.0 -> 1.2.0) -->
+    <Version>0.1.0-dev</Version>
     <!-- the BTDB source generator emits unsafe accessors for the stored row types -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- the React client (src/Meteo.Web) is built into wwwroot -->
