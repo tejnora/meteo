@@ -16,7 +16,7 @@ BASE="${METEO_HOME:-/opt/meteo}"
 SERVICE="${METEO_SERVICE:-meteo}"
 KEEP="${METEO_KEEP:-3}"
 HEALTH_URL="${METEO_HEALTH_URL:-http://127.0.0.1:5180/api/forecast}"
-SUFFIX="linux-x64.tar.gz"
+SUFFIX="linux-arm64.tar.gz"
 
 log() { echo "$(date '+%F %T') $*"; }
 

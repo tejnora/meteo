@@ -38,15 +38,15 @@ jobs:
           dotnet test tests/Meteo.Api.Tests -c Release
 
       # publish also builds the React client into wwwroot (see Meteo.Api.csproj)
-      - name: Publish (self-contained linux-x64)
+      - name: Publish (self-contained linux-arm64)
         run: |
-          dotnet publish src/Meteo.Api -c Release -r linux-x64 --self-contained true \
+          dotnet publish src/Meteo.Api -c Release -r linux-arm64 --self-contained true \
             -p:Version=${{ steps.ver.outputs.version }} -o out/meteo
           echo "${{ steps.ver.outputs.tag }}" > out/meteo/VERSION
 
       - name: Package
         run: |
-          name=meteo-${{ steps.ver.outputs.tag }}-linux-x64.tar.gz
+          name=meteo-${{ steps.ver.outputs.tag }}-linux-arm64.tar.gz
           tar -czf "$name" -C out meteo
           sha256sum "$name" > "$name.sha256"
           ls -l "$name"
@@ -56,6 +56,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${{ steps.ver.outputs.tag }}" \
-            meteo-${{ steps.ver.outputs.tag }}-linux-x64.tar.gz \
-            meteo-${{ steps.ver.outputs.tag }}-linux-x64.tar.gz.sha256 \
+            meteo-${{ steps.ver.outputs.tag }}-linux-arm64.tar.gz \
+            meteo-${{ steps.ver.outputs.tag }}-linux-arm64.tar.gz.sha256 \
             --title "${{ steps.ver.outputs.tag }}" --generate-notes

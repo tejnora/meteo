@@ -1,6 +1,6 @@
 # Nasazení na Linux
 
-Server se vydává jako **self-contained** build pro `linux-x64` (.NET runtime je v balíku). Verze vzniká **tagem**:
+Server se vydává jako **self-contained** build pro `linux-arm64` (.NET runtime je v balíku). Verze vzniká **tagem**:
 
 ```
 git tag v1.2.0
@@ -8,7 +8,7 @@ git push origin v1.2.0
 ```
 
 GitHub Actions (`.github/workflows/release.yml`) spustí testy, sestaví server i webového klienta a vytvoří GitHub Release
-`v1.2.0` s balíkem `meteo-v1.2.0-linux-x64.tar.gz` a kontrolním součtem. Server si každých 15 minut zkontroluje, jestli
+`v1.2.0` s balíkem `meteo-v1.2.0-linux-arm64.tar.gz` a kontrolním součtem. Server si každých 15 minut zkontroluje, jestli
 je novější release, a když ano, sám ho nainstaluje (`meteo-update.sh`). Push bez tagu jen spustí build a testy (`ci.yml`).
 
 ## Kam se co ukládá
