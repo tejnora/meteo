@@ -11,12 +11,16 @@ import type { ForecastInfo } from '../api/types';
 import { groupLayers, type Selection } from '../useSelection';
 import type { useLayerTree } from '../useLayerTree';
 import ForecastAge from './ForecastAge';
+import AirspaceStatus from './AirspaceStatus';
+import type { UseQueryResult } from '@tanstack/react-query';
+import type { AupDay } from '../api/aup';
 
 export interface DisplayOptions {
   showRelief: boolean;
   showBorders: boolean;
   showArrows: boolean;
   showAerodromes: boolean;
+  showAirspaces: boolean;
 }
 
 interface Props {
@@ -28,6 +32,10 @@ interface Props {
   /** Collapsed layer groups and the keyboard/mouse handling of the layer tree. */
   collapsed: ReadonlySet<string>;
   tree: ReturnType<typeof useLayerTree>;
+  /** Note under the airspace switch (AUP not published / not loaded). */
+  airspaceNote?: string | null;
+  /** Airspace use plan of ŘLP; its state is shown below the forecast update (null = no airspaces uploaded). */
+  airspaceUse?: UseQueryResult<AupDay[]> | null;
 }
 
 function Section({ title }: { title: string }) {
@@ -48,7 +56,7 @@ function hourInfo(hours: number[]) {
     : `${hours.length} hodin: ${String(hours[0]).padStart(2, '0')}:00–${String(hours[hours.length - 1]).padStart(2, '0')}:00`;
 }
 
-export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree }: Props) {
+export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree, airspaceNote, airspaceUse }: Props) {
   const { day, hour, hourIndex, layer } = selection;
   const hours = day?.hours ?? [];
   const daily = layer?.daily ?? false;
@@ -69,6 +77,7 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
         Plachtařská předpověď · ICON-D2 / ICON-EU
       </Typography>
       <ForecastAge info={info} />
+      {airspaceUse && <AirspaceStatus use={airspaceUse} />}
 
       <Section title="Den" />
       <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 0.75 }}>
@@ -180,6 +189,15 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
           control={<Switch size="small" checked={display.showAerodromes} onChange={(e) => onDisplayChange({ ...display, showAerodromes: e.target.checked })} />}
           label="Letiště (AIP)"
         />
+        <FormControlLabel
+          control={<Switch size="small" checked={display.showAirspaces} onChange={(e) => onDisplayChange({ ...display, showAirspaces: e.target.checked })} />}
+          label="Vzdušné prostory"
+        />
+        {airspaceNote && (
+          <Typography variant="caption" color="text.secondary" sx={{ pl: 1, lineHeight: 1.3 }}>
+            {airspaceNote}
+          </Typography>
+        )}
       </Stack>
 
       <Button variant="outlined" size="small" startIcon={<DownloadIcon />} sx={{ mt: 2 }} disabled={!onExport} onClick={() => onExport?.()}>

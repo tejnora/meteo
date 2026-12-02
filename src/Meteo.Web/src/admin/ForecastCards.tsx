@@ -5,7 +5,11 @@ import {
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import AddIcon from '@mui/icons-material/Add';
-import { useImportAerodromes, useSaveSchedule, useStartUpdate, type AdminStatus, type UpdateRecord } from './adminApi';
+import UploadFileIcon from '@mui/icons-material/UploadFile';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
+import {
+  useDeleteAirspaces, useSaveAirspaceHeight, useUploadAirspaces,
+  useImportAerodromes, useSaveSchedule, useStartUpdate, type AdminStatus, type UpdateRecord } from './adminApi';
 import { formatDateTime, formatDuration, formatRelative } from './format';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -240,6 +244,88 @@ export function AerodromesCard({ status }: { status: AdminStatus }) {
           <Field label="Platnost AIP (WEF)">{a.wef || '–'}</Field>
           <Field label="Načteno">{a.running ? `právě probíhá (${a.trigger})` : formatDateTime(a.importedUtc)}</Field>
         </Box>
+      </CardContent>
+    </Card>
+  );
+}
+
+const FEET = 0.3048;
+
+/** Airspaces from an OpenAir text file: upload, height limit (higher airspaces are not drawn), overview. */
+export function AirspacesCard({ status }: { status: AdminStatus }) {
+  const upload = useUploadAirspaces();
+  const save = useSaveAirspaceHeight();
+  const del = useDeleteAirspaces();
+  const a = status.airspaces;
+  const [height, setHeight] = useState(a.maxHeightM != null ? String(Math.round(a.maxHeightM)) : '');
+  useEffect(() => setHeight(a.maxHeightM != null ? String(Math.round(a.maxHeightM)) : ''), [a.maxHeightM]);
+  const value = height.trim() === '' ? null : Number(height.replace(',', '.'));
+  const valid = value === null || (Number.isFinite(value) && value > 0 && value <= 20000);
+  const changed = (value ?? null) !== (a.maxHeightM != null ? Math.round(a.maxHeightM) : null);
+  const error = upload.error ?? save.error ?? del.error;
+
+  return (
+    <Card>
+      <CardHeader
+        title="Vzdušné prostory"
+        subheader="Textový soubor ve formátu OpenAir (např. CZ_low z airspace.aeroklub.cz). Na mapě se kreslí obrysy prostorů, jejichž spodní hranice je pod nastavenou výškou."
+        action={
+          <Button component="label" variant="outlined" startIcon={<UploadFileIcon />} disabled={upload.isPending}>
+            Nahrát soubor
+            <input
+              hidden
+              type="file"
+              accept=".txt,.air,.openair,text/plain"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) upload.mutate(f);
+                e.target.value = ''; // the same file again → a new upload
+              }}
+            />
+          </Button>
+        }
+      />
+      <CardContent sx={{ pt: 0 }}>
+        {upload.isPending && <LinearProgress sx={{ mb: 2 }} />}
+        {error && <Alert severity="error" sx={{ mb: 2 }}>{error.message}</Alert>}
+        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, mb: 2 }}>
+          <Field label="Soubor">{a.fileName ?? 'žádný'}{a.effective && ` (platnost ${a.effective})`}</Field>
+          <Field label="Prostorů">{a.fileName ? `${a.shown} na mapě z ${a.count}` : '–'}</Field>
+          <Field label="Nahráno">{a.uploadedUtc ? `${formatDateTime(a.uploadedUtc)} (${a.uploadedBy})` : '–'}</Field>
+        </Box>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}>
+          <TextField
+            size="small"
+            label="Maximální výška (m n. m.)"
+            value={height}
+            onChange={(e) => setHeight(e.target.value)}
+            error={!valid}
+            helperText={
+              !valid ? 'Zadejte 1–20 000 m, nebo nechte prázdné.'
+                : value != null ? `≈ ${Math.round(value / FEET).toLocaleString('cs-CZ')} ft · prostory se spodní hranicí od této výšky se nekreslí`
+                : 'Prázdné = kreslit všechny prostory.'
+            }
+            sx={{ maxWidth: 360 }}
+            slotProps={{ htmlInput: { inputMode: 'decimal' } }}
+          />
+          <Button variant="contained" disabled={!valid || !changed || save.isPending} onClick={() => save.mutate(value)}>
+            Uložit
+          </Button>
+          <Box sx={{ flex: 1 }} />
+          {a.fileName && (
+            <Button color="error" startIcon={<DeleteOutlineIcon />} disabled={del.isPending} onClick={() => del.mutate()}>
+              Odstranit soubor
+            </Button>
+          )}
+        </Stack>
+        {a.warnings.length > 0 && (
+          <Alert severity="warning" sx={{ mt: 2 }}>
+            Některé řádky se nepodařilo přečíst:
+            <Box component="ul" sx={{ m: 0, pl: 2 }}>
+              {a.warnings.map((w) => <li key={w}>{w}</li>)}
+            </Box>
+          </Alert>
+        )}
       </CardContent>
     </Card>
   );

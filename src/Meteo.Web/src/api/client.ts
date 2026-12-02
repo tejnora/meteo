@@ -65,6 +65,15 @@ export function fetchPoint(layer: string, day: string, hour: number, lat: number
   return getJson<PointInfo>(`/api/point?${q}`, signal);
 }
 
+/** Airspace outlines from the file uploaded in the administration (GeoJSON, already filtered by its height limit). */
+export function useAirspaces() {
+  return useQuery({
+    queryKey: ['airspaces'],
+    queryFn: ({ signal }) => getJson<FeatureCollection>('/api/airspaces', signal, 'no-cache'), // always revalidate (ETag → 304)
+    staleTime: 60 * 60_000,
+  });
+}
+
 /** Aerodromes of the Czech AIP (GeoJSON); refreshed by the server every AIRAC cycle. */
 export function useAerodromes() {
   return useQuery({

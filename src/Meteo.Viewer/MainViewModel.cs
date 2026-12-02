@@ -299,6 +299,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         LayerType.CloudMid => new(k, "Střední", "Oblačnost"),
         LayerType.CloudHigh => new(k, "Vysoká", "Oblačnost"),
         LayerType.Showers => new(k, "Přeháňky a bouřky", "Srážky"),
+        LayerType.PrecipPast => new(k, "Za posledních 48 h", "Srážky"),
+        LayerType.SoilMoisture => new(k, "Vlhkost půdy", "Srážky"),
         LayerType.Temperature2m => new(k, "2 m nad zemí", "Teplota"),
         LayerType.FlightPlan => new(k, "Plánování letu (vše dohromady)", "Termika"),
         LayerType.ThermalStrength => new(k, "Síla (W*)", "Termika"),

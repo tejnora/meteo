@@ -27,6 +27,8 @@ public sealed class LayerBuilder
         LayerType.Showers => Showers(kind, hour, subtitle),
         LayerType.Wind => Wind(kind, hour, subtitle),
         LayerType.Temperature2m => Temperature(kind, hour.Get(FieldNames.Temperature2m), subtitle),
+        LayerType.PrecipPast => PrecipPast(kind, hour, subtitle),
+        LayerType.SoilMoisture => SoilMoisture(kind, hour.Get(FieldNames.SoilMoisture), subtitle),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -60,6 +62,26 @@ public sealed class LayerBuilder
         }
         AddLegend(layer, ColorScale.ShowerRate);
         layer.Legend.Add(new LegendItem(ColorScale.ThunderStroke, "bouřky (obrys)"));
+        return layer;
+    }
+
+    private VectorLayer PrecipPast(LayerKind kind, ForecastHour hour, string subtitle)
+    {
+        var missing = hour.Get(FieldNames.PrecipPastMissing) is { Length: 2 } m ? (int)m[1] : 0;
+        if (missing > 0) subtitle += $" · neúplné: chybí {missing} h (server tehdy neběžel)";
+        var layer = new VectorLayer { Title = kind.DisplayName, Subtitle = subtitle, Opacity = 0.75 };
+        if (hour.Get(FieldNames.Precip48h) is { } values) AddFilledContours(layer, values, ColorScale.PrecipSum);
+        else layer.Legend.Add(new LegendItem("#FFFFFF", "chybí data – aktualizujte předpověď"));
+        AddLegend(layer, ColorScale.PrecipSum);
+        return layer;
+    }
+
+    private VectorLayer SoilMoisture(LayerKind kind, float[]? values, string subtitle)
+    {
+        var layer = new VectorLayer { Title = kind.DisplayName, Subtitle = subtitle, Opacity = 0.7 };
+        if (values != null) AddFilledContours(layer, values, ColorScale.SoilMoisture);
+        else layer.Legend.Add(new LegendItem("#FFFFFF", "chybí data – aktualizujte předpověď"));
+        AddLegend(layer, ColorScale.SoilMoisture);
         return layer;
     }
 

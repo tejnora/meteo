@@ -36,6 +36,18 @@ export interface AdminStatus {
   timeZone: string;
   version: string;
   aerodromes: { running: boolean; count: number; importedUtc: string | null; wef: string | null; lastError: string | null; trigger: string | null };
+  airspaces: AirspaceState;
+}
+
+export interface AirspaceState {
+  fileName: string | null;
+  uploadedUtc: string | null;
+  uploadedBy: string | null;
+  effective: string | null;
+  count: number;
+  shown: number;
+  maxHeightM: number | null;
+  warnings: string[];
 }
 
 /** Error with the server's message (problem details "detail"). */
@@ -46,10 +58,11 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const raw = body instanceof Blob;
   const r = await fetch(url, {
     method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: body !== undefined ? { 'Content-Type': raw ? 'application/octet-stream' : 'application/json' } : undefined,
+    body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     credentials: 'same-origin',
   });
   if (!r.ok) {
@@ -158,5 +171,14 @@ export const useUpdateUser = () =>
 
 export const useDeleteUser = () =>
   useAdminMutation((username: string) => request<void>('DELETE', `/api/admin/users/${encodeURIComponent(username)}`), [keys.users]);
+
+/** The OpenAir file is sent as it is (bytes) – the server detects UTF-8 or Windows-1250. */
+export const useUploadAirspaces = () =>
+  useAdminMutation((file: File) => request<AirspaceState>('POST', `/api/admin/airspaces?name=${encodeURIComponent(file.name)}`, file), [keys.status]);
+
+export const useSaveAirspaceHeight = () =>
+  useAdminMutation((maxHeightM: number | null) => request<void>('PUT', '/api/admin/airspaces/settings', { maxHeightM }), [keys.status]);
+
+export const useDeleteAirspaces = () => useAdminMutation(() => request<void>('DELETE', '/api/admin/airspaces'), [keys.status]);
 
 export const useImportAerodromes = () => useAdminMutation(() => request<void>('POST', '/api/admin/aerodromes/import'), [keys.status]);

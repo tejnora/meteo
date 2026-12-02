@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Box, LinearProgress, Tooltip, Typography } from '@mui/material';
+import { LinearProgress, Tooltip, Typography } from '@mui/material';
 import UpdateIcon from '@mui/icons-material/Update';
 import type { ForecastInfo } from '../api/types';
+import StatusBox from './StatusBox';
 
 /** Forecasts older than this are marked as stale (ICON-D2 runs every 3 h). */
 const STALE_HOURS = 6;
@@ -39,36 +40,33 @@ export default function ForecastAge({ info }: { info: ForecastInfo | null | unde
   const stale = ageMs > STALE_HOURS * 3_600_000;
 
   return (
-    <Box
-      sx={{
-        mt: 1.5, px: 1.25, py: 1, borderRadius: 1, border: 1,
-        borderColor: stale ? 'warning.light' : 'divider', bgcolor: stale ? 'rgba(237,108,2,0.08)' : 'background.paper',
-      }}
+    <StatusBox
+      sx={{ mt: 1.5 }}
+      tone={stale ? 'warning' : 'normal'}
+      icon={<UpdateIcon fontSize="small" sx={{ color: stale ? 'warning.main' : 'text.secondary' }} />}
+      title={created ? `Aktualizováno ${dateTime.format(created)}` : 'Data zatím nejsou'}
+      // a running update stays visible also when collapsed
+      always={u.running && <LinearProgress variant="determinate" value={u.progress * 100} sx={{ ml: 3.5, mt: 0.5 }} />}
     >
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-        <UpdateIcon fontSize="small" sx={{ color: stale ? 'warning.main' : 'text.secondary' }} />
-        <Typography variant="body2" sx={{ fontWeight: 600 }}>
-          {created ? `Aktualizováno ${dateTime.format(created)}` : 'Data zatím nejsou'}
-        </Typography>
-      </Box>
-      {created && (
-        <Tooltip title={info.models.map(runLabel).join(' · ')} placement="right">
-          <Typography variant="caption" component="div" sx={{ color: stale ? 'warning.dark' : 'text.secondary', pl: 3.5 }}>
-            {age(ageMs)}
-            {stale && ' – data jsou starší'}
-            {' · '}
-            {info.models.map((m) => m.model).join(', ')}
-          </Typography>
-        </Tooltip>
-      )}
-      {u.running && (
-        <Box sx={{ pl: 3.5, mt: 0.5 }}>
-          <Typography variant="caption" color="text.secondary" component="div">
-            Probíhá aktualizace…
-          </Typography>
-          <LinearProgress variant="determinate" value={u.progress * 100} sx={{ mt: 0.25 }} />
-        </Box>
-      )}
-    </Box>
+      {created || u.running ? (
+        <>
+          {created && (
+            <Tooltip title={info.models.map(runLabel).join(' · ')} placement="right">
+              <Typography variant="caption" component="div" sx={{ color: stale ? 'warning.dark' : 'text.secondary' }}>
+                {age(ageMs)}
+                {stale && ' – data jsou starší'}
+                {' · '}
+                {info.models.map((m) => m.model).join(', ')}
+              </Typography>
+            </Tooltip>
+          )}
+          {u.running && (
+            <Typography variant="caption" color="text.secondary" component="div">
+              Probíhá aktualizace…
+            </Typography>
+          )}
+        </>
+      ) : null}
+    </StatusBox>
   );
 }

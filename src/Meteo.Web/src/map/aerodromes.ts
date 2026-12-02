@@ -103,6 +103,5 @@ export function describeAerodrome(a: AerodromeProps) {
   if (a.elevationM != null) parts.push(`${a.elevationM} m n. m.`);
   if (a.runways) parts.push(`RWY ${a.runways}`);
   if (a.frequencies) parts.push(a.frequencies);
-  parts.push('klik = AIP');
   return parts.join(' · ');
 }

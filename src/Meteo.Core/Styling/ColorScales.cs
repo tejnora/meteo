@@ -13,6 +13,17 @@ public sealed record ColorScale(string Title, string Unit, double[] Levels, stri
         new[] { "#A6D8F7", "#4FA9E8", "#1F6FD1", "#2DB34A", "#F2C318", "#E0412D" },
         new[] { "0,1", "0,5", "1", "2", "5", "≥ 10 mm/h" });
 
+    public static ColorScale PrecipSum { get; } = new("Srážky", "mm",
+        new double[] { 1, 3, 5, 10, 20, 30, 50 },
+        new[] { "#D6ECFA", "#A6D8F7", "#6CB8EE", "#3189DD", "#1F5FBF", "#5B3CB0", "#8E2A9E" },
+        new[] { "1", "3", "5", "10", "20", "30", "≥ 50 mm" });
+
+    /// <summary>Soil moisture index: 0 = wilting point, 1 = field capacity; the first level covers the whole area.</summary>
+    public static ColorScale SoilMoisture { get; } = new("Vlhkost půdy", "",
+        new[] { -10, 0.3, 0.5, 0.7, 0.85, 1.0, 1.15 },
+        new[] { "#C8A165", "#DCC48E", "#EDE3B5", "#C7E3C1", "#8CCBC4", "#4A9FCB", "#2259A6" },
+        new[] { "< 30 % – suchá", "30 %", "50 %", "70 %", "85 %", "≥ 100 % – nasycená (polní kapacita)", "≥ 115 % – podmáčená" });
+
     public static ColorScale WindSpeed { get; } = new("Rychlost větru", "km/h",
         new double[] { 10, 20, 30, 40, 50, 60, 75 },
         new[] { "#E3F2E1", "#B9E2B0", "#8CCF84", "#F5E27A", "#F3B04F", "#E8743B", "#C9393A" },

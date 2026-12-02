@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO.Compression;
 using Meteo.Api.Admin;
 using Meteo.Api.Aerodromes;
+using Meteo.Api.Airspaces;
 using Meteo.Api.Cqrs;
 using Meteo.Api.Forecast;
 using Meteo.Api.Forecast.Queries;
@@ -28,6 +29,7 @@ builder.Services.AddOptions<KeyManagementOptions>().Configure<MeteoDb>((o, db) =
 builder.Services.AddAdmin();
 builder.Services.AddSingleton<AerodromeImporter>();
 builder.Services.AddHostedService<AerodromeImportWorker>();
+builder.Services.AddSingleton<AirspaceService>();
 builder.Services.AddSingleton<ForecastHost>();
 builder.Services.AddHostedService<ForecastUpdateWorker>();
 builder.Services.AddCqrs(typeof(Program).Assembly);
@@ -93,6 +95,16 @@ api.MapGet("/aerodromes", async (IDispatcher d, AerodromeImporter importer, Http
     http.Response.Headers.ETag = etag;
     if (http.Request.Headers.IfNoneMatch == etag) return Results.StatusCode(StatusCodes.Status304NotModified);
     return Results.Bytes(await d.QueryAsync(new GetAerodromesQuery(), ct), "application/geo+json");
+});
+
+// airspace outlines from the OpenAir file uploaded in the administration (filtered by its height limit)
+api.MapGet("/airspaces", async (IDispatcher d, HttpContext http, CancellationToken ct) =>
+{
+    var (json, etag) = await d.QueryAsync(new GetAirspacesQuery(), ct);
+    http.Response.Headers.CacheControl = "no-cache";
+    http.Response.Headers.ETag = etag;
+    if (http.Request.Headers.IfNoneMatch == etag) return Results.StatusCode(StatusCodes.Status304NotModified);
+    return Results.Bytes(json, "application/geo+json");
 });
 
 app.MapAdmin();

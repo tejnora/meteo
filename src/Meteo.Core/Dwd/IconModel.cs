@@ -77,6 +77,14 @@ public sealed class IconModel
     public string ModelLevelUrl(DateTime runUtc, int lead, int level, string variable) =>
         $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_model-level_{Run(runUtc)}_{lead:000}_{level}_{V(variable)}.grib2.bz2";
 
+    /// <summary>Soil layer whose top lies <paramref name="depthCm"/> cm below the surface (0, 1, 3, 9, 27, … cm).</summary>
+    public string SoilLevelUrl(DateTime runUtc, int lead, int depthCm, string variable) =>
+        $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_soil-level_{Run(runUtc)}_{lead:000}_{depthCm}_{V(variable)}.grib2.bz2";
+
+    /// <summary>Time-invariant surface field (e.g. soil type): ICON-D2 "…_000_0_soiltyp", ICON-EU "…_SOILTYP" without a level.</summary>
+    public string TimeInvariantSurfaceUrl(DateTime runUtc, string variable) =>
+        $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_time-invariant_{Run(runUtc)}_{(TimeInvariantStepToken ? "000_0_" : "")}{V(variable)}.grib2.bz2";
+
     public string TimeInvariantUrl(DateTime runUtc, int level, string variable) =>
         $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_time-invariant_{Run(runUtc)}_{(TimeInvariantStepToken ? "000_" : "")}{level}_{V(variable)}.grib2.bz2";
 

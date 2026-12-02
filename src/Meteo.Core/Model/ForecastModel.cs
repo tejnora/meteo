@@ -24,6 +24,13 @@ public static class FieldNames
     public const string CuBase = "cubase";     // m AMSL, base of shallow convective cloud (NaN = none)
     public const string CuFraction = "cufrac"; // 0..1 share of the cell with convective cloud base
     public const string ModelTerrain = "hsurf"; // m AMSL, model orography
+    /// <summary>Soil moisture index of the top 9 cm: 0 = wilting point, 1 = field capacity (wetter up to the pore volume). NaN = rock, water, town.</summary>
+    public const string SoilMoisture = "smi";
+    /// <summary>Precipitation (mm) of the last 24 / 48 h before the valid time: past hours from the history of short-range runs, the rest from the run.</summary>
+    public const string Precip24h = "prec24";
+    public const string Precip48h = "prec48";
+    /// <summary>[hours missing in the 24 h sum, hours missing in the 48 h sum] – past hours for which no model run was available.</summary>
+    public const string PrecipPastMissing = "precmiss";
 
     /// <summary>Wind component at a height above mean sea level, map oriented (m/s). NaN below terrain.</summary>
     public static string WindU(int heightAmsl) => $"u{heightAmsl}m";

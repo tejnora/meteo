@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Meteo.Api.Aerodromes;
+using Meteo.Api.Airspaces;
 using Meteo.Api.Cqrs;
 using Meteo.Api.Forecast;
 using Meteo.Api.Forecast.Commands;
@@ -19,6 +20,7 @@ public static class AdminEndpoints
     public sealed record CreateUserRequest(string Username, string Password);
     public sealed record UpdateUserRequest(string? NewUsername, string? NewPassword);
     public sealed record ScheduleRequest(IReadOnlyList<string> Times);
+    public sealed record AirspaceSettingsRequest(double? MaxHeightM);
 
     public static IServiceCollection AddAdmin(this IServiceCollection services)
     {
@@ -113,6 +115,29 @@ public static class AdminEndpoints
                 await scope.ServiceProvider.GetRequiredService<IDispatcher>().SendAsync(new ImportAerodromesCommand(trigger), life.ApplicationStopping);
             });
             return Results.Accepted("/api/admin/status");
+        });
+
+        // the OpenAir file as the raw request body (?name=file name); decoded on the server (UTF-8 or Windows-1250)
+        secured.MapPost("/airspaces", async (string? name, HttpContext http, IDispatcher d, CancellationToken ct) =>
+        {
+            if (http.Request.ContentLength > AirspaceService.MaxFileBytes)
+                throw new AdminException($"Soubor je větší než {AirspaceService.MaxFileBytes / 1024 / 1024} MB.");
+            using var ms = new MemoryStream();
+            await http.Request.Body.CopyToAsync(ms, ct);
+            if (ms.Length > AirspaceService.MaxFileBytes) throw new AdminException($"Soubor je větší než {AirspaceService.MaxFileBytes / 1024 / 1024} MB.");
+            return Results.Ok(await d.SendAsync(new UploadAirspacesCommand(name ?? "", ms.ToArray(), http.User.Identity!.Name!), ct));
+        });
+
+        secured.MapPut("/airspaces/settings", async (AirspaceSettingsRequest req, IDispatcher d, CancellationToken ct) =>
+        {
+            await d.SendAsync(new SetAirspaceMaxHeightCommand(req.MaxHeightM), ct);
+            return Results.NoContent();
+        });
+
+        secured.MapDelete("/airspaces", async (IDispatcher d, CancellationToken ct) =>
+        {
+            await d.SendAsync(new DeleteAirspacesCommand(), ct);
+            return Results.NoContent();
         });
 
         secured.MapPut("/schedule", async (ScheduleRequest req, IDispatcher d, CancellationToken ct) =>

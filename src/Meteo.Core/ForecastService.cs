@@ -85,7 +85,7 @@ public sealed class ForecastService : IDisposable
             new LayerKind(LayerType.Overdevelopment), new LayerKind(LayerType.Spreading),
             new LayerKind(LayerType.Lee), new LayerKind(LayerType.Convergence),
             new LayerKind(LayerType.SolarRadiation), new LayerKind(LayerType.SolarDaily),
-            LayerKind.CloudLow, LayerKind.CloudMid, LayerKind.CloudHigh, LayerKind.Showers, LayerKind.Temperature2m, LayerKind.Wind(0),
+            LayerKind.CloudLow, LayerKind.CloudMid, LayerKind.CloudHigh, LayerKind.Showers, LayerKind.PrecipPast, LayerKind.SoilMoisture, LayerKind.Temperature2m, LayerKind.Wind(0),
         }
         .Concat((Current?.WindHeights ?? Options.WindHeights).Select(LayerKind.Wind)).ToList();
 
@@ -156,6 +156,15 @@ public sealed class ForecastService : IDisposable
             case LayerType.CloudMid: return Field(FieldNames.CloudMid, v => $"{v:0} %");
             case LayerType.CloudHigh: return Field(FieldNames.CloudHigh, v => $"{v:0} %");
             case LayerType.Temperature2m: return Field(FieldNames.Temperature2m, v => $"{v:0.0} °C");
+            case LayerType.PrecipPast:
+            {
+                var p24 = Field(FieldNames.Precip24h, v => $"za 24 h {v:0.0} mm");
+                var p48 = Field(FieldNames.Precip48h, v => $"za 48 h {v:0.0} mm");
+                return p24 is null && p48 is null ? null : $"srážky {p24}, {p48}";
+            }
+            case LayerType.SoilMoisture:
+                return Field(FieldNames.SoilMoisture, v => $"vlhkost půdy {v * 100:0} % polní kapacity" +
+                    (v >= 1 ? " – mokrá, slunce nejdřív odpařuje" : v >= 0.7 ? " – vlhká" : v >= 0.4 ? "" : " – suchá"));
             case LayerType.Showers:
             {
                 var rate = Field(FieldNames.ShowerPrecip, v => $"přeháňky {v:0.0} mm/h");

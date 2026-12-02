@@ -1,15 +1,17 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Drawer, Fab, LinearProgress, useMediaQuery, useTheme } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LngLat } from 'maplibre-gl';
-import { fetchPoint, prefetchHours, useAerodromes, useBaseMap, useForecast, useLayer, type LayerRequest } from './api/client';
+import { fetchPoint, prefetchHours, useAerodromes, useAirspaces, useBaseMap, useForecast, useLayer, type LayerRequest } from './api/client';
 import { describeAerodrome, type AerodromeProps } from './map/aerodromes';
+import { describeAirspaces, pragueToUtc, withState, type AirspaceProps } from './map/airspaces';
+import { useAirspaceUse } from './api/aup';
 import { useSelection } from './useSelection';
 import { useCollapsedGroups } from './useCollapsedGroups';
 import { useLayerTree } from './useLayerTree';
 import SidePanel, { type DisplayOptions } from './components/SidePanel';
-import { Legend, PointerInfo, TitleBox } from './components/MapOverlays';
+import { HourArrows, Legend, PointerInfo, TitleBox } from './components/MapOverlays';
 import StatusBar from './components/StatusBar';
 
 // MapLibre is the biggest part of the bundle – load it as its own chunk, in parallel with the UI
@@ -25,16 +27,32 @@ export default function App() {
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('md'));
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true, showAerodromes: true });
+  const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true, showAerodromes: true, showAirspaces: true });
 
   const forecast = useForecast();
   const info = forecast.data;
   const baseMap = useBaseMap();
   const aerodromes = useAerodromes();
+  const airspaces = useAirspaces();
+  const airspaceUse = useAirspaceUse();
   const selection = useSelection(info);
   const { collapsed, toggle: toggleGroup } = useCollapsedGroups();
   const tree = useLayerTree(info?.layers, selection, collapsed, toggleGroup);
   const { day, hour, layer: layerInfo } = selection;
+
+  // airspace state at the selected hour (daily layers: noon); TRA/TSA from the AUP/UUP of ŘLP
+  const moment = day ? pragueToUtc(day.date, hour ?? 12) : null;
+  const momentKey = moment?.getTime() ?? 0;
+  const airspacesNow = useMemo(
+    () => withState(airspaces.data, airspaceUse.data, moment),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [airspaces.data, airspaceUse.data, momentKey],
+  );
+  // a failed download is shown in the status box below the forecast update; here only "no plan for this day"
+  const aupNote = airspaceUse.data && moment && !airspaceUse.data.some((p) => moment >= p.fromUtc && moment < p.toUtc)
+    ? 'Pro tento den ŘLP ještě nevydalo plán využití (AUP) – TRA/TSA bez stavu.'
+    : null;
+  const hasAirspaces = (airspaces.data?.features.length ?? 0) > 0;
 
   const request: LayerRequest | null =
     info && day && layerInfo && (hour != null || layerInfo.daily)
@@ -76,9 +94,9 @@ export default function App() {
   const [pointer, setPointer] = useState<LngLat | null>(null);
   const [pointerText, setPointerText] = useState('');
   const [aerodromeText, setAerodromeText] = useState('');
-  const onPointer = useCallback((p: LngLat | null, ad: AerodromeProps | null) => {
+  const onPointer = useCallback((p: LngLat | null, ad: AerodromeProps | null, spaces: AirspaceProps[]) => {
     setPointer(p);
-    setAerodromeText(ad ? describeAerodrome(ad) : '');
+    setAerodromeText([ad ? describeAerodrome(ad) : '', describeAirspaces(spaces)].filter(Boolean).join('\n'));
   }, []);
   const pointAbort = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -117,7 +135,8 @@ export default function App() {
   const panel = (
     <SidePanel
       info={info} selection={selection} display={display} onDisplayChange={setDisplay} onExport={onExport}
-      collapsed={collapsed} tree={tree}
+      collapsed={collapsed} tree={tree} airspaceNote={display.showAirspaces ? aupNote : null}
+      airspaceUse={hasAirspaces && display.showAirspaces ? airspaceUse : null}
     />
   );
   const error = forecast.error?.message ?? layer.error?.message ?? baseMap.error?.message ?? null;
@@ -146,12 +165,22 @@ export default function App() {
             showArrows={display.showArrows}
             aerodromes={aerodromes.data ?? null}
             showAerodromes={display.showAerodromes}
+            airspaces={airspacesNow}
+            showAirspaces={display.showAirspaces}
             onPointer={onPointer}
           />
           </Suspense>
           {(layer.isFetching || baseMap.isLoading) && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0 }} />}
           <TitleBox layer={layerData} />
-          <Legend layer={layerData} />
+          {/* on a phone the legend would cover too much of the map – instead there are the hour arrows */}
+          {wide && <Legend layer={layerData} />}
+          {!wide && day && !layerInfo?.daily && day.hours.length > 1 && (
+            <HourArrows
+              canBack={selection.hourIndex > 0}
+              canForward={selection.hourIndex < day.hours.length - 1}
+              onStep={selection.step}
+            />
+          )}
           <PointerInfo text={aerodromeText ? `${pointerText}
 ${aerodromeText}` : pointerText} />
           {!wide && (

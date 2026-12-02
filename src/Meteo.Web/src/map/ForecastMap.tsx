@@ -10,6 +10,7 @@ import { hatchId, hatchImage } from './hatch';
 import { buildSymbolImages, symbolIcon, SYMBOL_ORDER } from './symbols';
 import { thinSymbols, windArrows } from './geometry';
 import { AERODROME_COLORS, buildAerodromeImages, labelImage, type AerodromeCategory, type AerodromeProps } from './aerodromes';
+import type { AirspaceProps } from './airspaces';
 
 // Everything is vector: relief, borders, forecast polygons and lines come as GeoJSON and are drawn by WebGL;
 // wind arrows are line geometry recomputed on zoom. Only cloud symbols and hatch tiles are images (rendered from SVG /
@@ -27,8 +28,11 @@ export interface ForecastMapProps {
   /** Aerodromes of the AIP (GeoJSON points), shown over every forecast layer. */
   aerodromes: FeatureCollection | null;
   showAerodromes: boolean;
-  /** Cursor position and the aerodrome under it (if any). */
-  onPointer: (pos: LngLat | null, aerodrome: AerodromeProps | null) => void;
+  /** Airspace outlines (GeoJSON polygons from the administration), over the forecast and below the aerodromes. */
+  airspaces: FeatureCollection | null;
+  showAirspaces: boolean;
+  /** Cursor position, the aerodrome under it (if any) and the airspaces it lies in. */
+  onPointer: (pos: LngLat | null, aerodrome: AerodromeProps | null, airspaces: AirspaceProps[]) => void;
 }
 
 setWorkerUrl(workerUrl);
@@ -77,6 +81,7 @@ const STYLE: StyleSpecification = {
     arrows: { type: 'geojson', data: EMPTY },
     symbols: { type: 'geojson', data: EMPTY },
     aerodromes: { type: 'geojson', data: EMPTY },
+    airspaces: { type: 'geojson', data: EMPTY },
   },
   layers: [
     { id: 'background', type: 'background', paint: { 'background-color': MAP_BACKGROUND } },
@@ -131,6 +136,31 @@ const STYLE: StyleSpecification = {
         'line-dasharray': ['case', ['get', 'dashed'], ['literal', [4, 3]], ['literal', [1, 0]]],
       },
     },
+    // airspaces: an invisible fill only for finding the airspaces under the cursor, a light fill of the active ones,
+    // and the outlines by state (see map/airspaces.ts): active and permanent solid, TRA/TSA not
+    // activated by the AUP faint and dotted, no AUP for the hour and gliding sectors dashed
+    { id: 'airspace-hit', type: 'fill', source: 'airspaces', paint: { 'fill-color': '#000', 'fill-opacity': 0 } },
+    { id: 'airspace-fill', type: 'fill', source: 'airspaces', filter: ['==', ['get', 'fill'], true], paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.06 } },
+    {
+      id: 'airspace-line', type: 'line', source: 'airspaces',
+      layout: { 'line-join': 'round' },
+      paint: {
+        'line-color': ['case', ['==', ['get', 'state'], 'inactive'], '#6E6E6E', ['get', 'color']],
+        'line-width': [
+          'interpolate', ['linear'], ['zoom'],
+          6, ['match', ['get', 'state'], 'active', 0.7, 'inactive', 0.4, ['case', ['get', 'prohibited'], 0.7, 0.45]],
+          10, ['match', ['get', 'state'], 'active', 1.2, 'inactive', 0.6, ['case', ['get', 'prohibited'], 1.1, 0.8]],
+        ],
+        'line-opacity': ['match', ['get', 'state'], 'inactive', 0.4, 0.75],
+        'line-dasharray': [
+          'match', ['get', 'state'],
+          'inactive', ['literal', [1.5, 2]],
+          'unknown', ['literal', [4, 2.5]],
+          'neutral', ['literal', [4, 2.5]],
+          ['literal', [1, 0]],
+        ],
+      },
+    },
     {
       id: 'arrow-halo', type: 'line', source: 'arrows',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
@@ -179,7 +209,7 @@ function setData(map: MlMap, source: string, data: FeatureCollection) {
 }
 
 export default function ForecastMap({
-  baseMap, layer, bounds, innerBounds, showRelief, showBorders, showArrows, aerodromes, showAerodromes, onPointer,
+  baseMap, layer, bounds, innerBounds, showRelief, showBorders, showArrows, aerodromes, showAerodromes, airspaces, showAirspaces, onPointer,
 }: ForecastMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
@@ -217,21 +247,23 @@ export default function ForecastMap({
       if (kind === 'hatch' && !map.hasImage(id))
         map.addImage(id, hatchImage(color, Number(spacing), dir === 'b', PIXEL_RATIO), { pixelRatio: PIXEL_RATIO });
     });
-    // aerodrome under the cursor (within a few pixels): details in the readout, click opens its AIP page
+    // aerodrome under the cursor (within a few pixels): details in the readout
     const aerodromeAt = (p: { x: number; y: number }) =>
       map.getLayer('aerodrome') && map.getLayoutProperty('aerodrome', 'visibility') !== 'none'
         ? (map.queryRenderedFeatures([[p.x - 9, p.y - 9], [p.x + 9, p.y + 9]], { layers: ['aerodrome'] })[0]?.properties as AerodromeProps | undefined) ?? null
         : null;
+    // airspaces containing the point; the topmost come first, i.e. the lowest (the source is ordered from the highest)
+    const airspacesAt = (p: { x: number; y: number }): AirspaceProps[] => {
+      if (!map.getLayer('airspace-hit') || map.getLayoutProperty('airspace-hit', 'visibility') === 'none') return [];
+      const seen = new Set<string>();
+      return map.queryRenderedFeatures([p.x, p.y], { layers: ['airspace-hit'] })
+        .map((f) => f.properties as AirspaceProps)
+        .filter((a) => !seen.has(a.name) && !!seen.add(a.name));
+    };
     map.on('mousemove', (e) => {
-      const ad = aerodromeAt(e.point);
-      map.getCanvas().style.cursor = ad ? 'pointer' : '';
-      onPointerRef.current(e.lngLat, ad);
+      onPointerRef.current(e.lngLat, aerodromeAt(e.point), airspacesAt(e.point));
     });
-    map.on('mouseout', () => onPointerRef.current(null, null));
-    map.on('click', (e) => {
-      const ad = aerodromeAt(e.point);
-      if (ad?.url) window.open(ad.url, '_blank', 'noopener');
-    });
+    map.on('mouseout', () => onPointerRef.current(null, null, []));
     // arrows and symbol density depend on the zoom
     map.on('zoomend', () => {
       const l = layerRef.current;
@@ -295,6 +327,12 @@ export default function ForecastMap({
     setData(map, 'aerodromes', aerodromes);
   }, [aerodromes, ready]);
 
+  // ---- airspaces ----
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && ready) setData(map, 'airspaces', airspaces ?? EMPTY);
+  }, [airspaces, ready]);
+
   // ---- display toggles ----
   useEffect(() => {
     const map = mapRef.current;
@@ -309,7 +347,10 @@ export default function ForecastMap({
     vis('arrow-halo', showArrows);
     vis('aerodrome', showAerodromes);
     vis('aerodrome-label', showAerodromes);
-  }, [showRelief, showBorders, showArrows, showAerodromes, ready]);
+    vis('airspace-hit', showAirspaces);
+    vis('airspace-fill', showAirspaces);
+    vis('airspace-line', showAirspaces);
+  }, [showRelief, showBorders, showArrows, showAerodromes, showAirspaces, ready]);
 
   return <div ref={container} style={{ position: 'absolute', inset: 0 }} />;
 }

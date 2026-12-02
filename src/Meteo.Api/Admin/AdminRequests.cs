@@ -1,4 +1,5 @@
 using Meteo.Api.Aerodromes;
+using Meteo.Api.Airspaces;
 using Meteo.Api.Cqrs;
 using Meteo.Api.Forecast;
 
@@ -22,6 +23,7 @@ public sealed record AdminStatusDto(
     DateTime? NextUpdateUtc,
     string TimeZone,
     AerodromeImportState Aerodromes,
+    AirspaceState Airspaces,
     string Version);
 
 public sealed record UpdateRecordDto(DateTime StartUtc, DateTime EndUtc, double DurationSeconds, bool Ok, string? Error, string Trigger, string? Models)
@@ -47,7 +49,7 @@ public sealed record GetAdminStatusQuery : IQuery<AdminStatusDto>;
 
 // ---- handlers ----------------------------------------------------------------------------------------------
 
-internal sealed class AdminHandlers(AdminStore store, ForecastHost host, AerodromeImporter aerodromes, IConfiguration config) :
+internal sealed class AdminHandlers(AdminStore store, ForecastHost host, AerodromeImporter aerodromes, AirspaceService airspaces, IConfiguration config) :
     ICommandHandler<LoginCommand, StoredUser?>,
     ICommandHandler<CreateUserCommand, UserDto>,
     ICommandHandler<UpdateUserCommand, StoredUser>,
@@ -99,6 +101,7 @@ internal sealed class AdminHandlers(AdminStore store, ForecastHost host, Aerodro
             auto ? UpdateSchedule.NextRunUtc(schedule, DateTime.UtcNow, tz) : null,
             tz.Id,
             aerodromes.State,
+            airspaces.State,
             AppInfo.Version));
     }
 }

@@ -11,6 +11,8 @@ public readonly record struct LayerKind(LayerType Type, int Height = 0)
     public static LayerKind Showers => new(LayerType.Showers);
     public static LayerKind Wind(int heightAmsl = 0) => new(LayerType.Wind, heightAmsl);
     public static LayerKind Temperature2m => new(LayerType.Temperature2m);
+    public static LayerKind PrecipPast => new(LayerType.PrecipPast);
+    public static LayerKind SoilMoisture => new(LayerType.SoilMoisture);
 
     /// <summary>Thermal layers computed on the 1 km grid by <see cref="Physics.ThermalModel"/>.</summary>
     public bool IsThermal => Type >= LayerType.ThermalStrength;
@@ -25,6 +27,8 @@ public readonly record struct LayerKind(LayerType Type, int Height = 0)
         LayerType.Showers => "Přeháňky",
         LayerType.Wind => Height == 0 ? "Vítr 10 m nad zemí" : $"Vítr {Height} m n. m.",
         LayerType.Temperature2m => "Teplota 2 m nad zemí",
+        LayerType.PrecipPast => "Srážky za posledních 48 h",
+        LayerType.SoilMoisture => "Vlhkost půdy (0–9 cm)",
         LayerType.ThermalStrength => "Síla termiky (W*)",
         LayerType.ThermalCeiling => "Výška termiky / základny Cu",
         LayerType.Overdevelopment => "Riziko přerůstání do přeháněk",
@@ -42,6 +46,11 @@ public readonly record struct LayerKind(LayerType Type, int Height = 0)
 public enum LayerType
 {
     CloudLow, CloudMid, CloudHigh, Showers, Wind, Temperature2m,
+    /// <summary>Rain of the last 48 h (24 h in the point value) – wet ground slows the start of thermals.</summary>
+    PrecipPast,
+    /// <summary>Soil moisture index of the top soil: the sun first evaporates the water before it heats the air.</summary>
+    SoilMoisture,
+    // keep the thermal layers last: LayerKind.IsThermal compares with ThermalStrength
     ThermalStrength, ThermalCeiling, Overdevelopment, Spreading, ThermalEnd, Lee, Convergence,
     SolarRadiation, SolarDaily,
     /// <summary>Combined planning view: thermal quality, cloud symbols (Cu / Sc / Cb), overdevelopment and convergence outlines.</summary>

@@ -28,6 +28,8 @@ public static class LayerCatalog
         LayerType.CloudMid => ("Střední", "Oblačnost"),
         LayerType.CloudHigh => ("Vysoká", "Oblačnost"),
         LayerType.Showers => ("Přeháňky a bouřky", "Srážky"),
+        LayerType.PrecipPast => ("Za posledních 48 h", "Srážky"),
+        LayerType.SoilMoisture => ("Vlhkost půdy", "Srážky"),
         LayerType.Temperature2m => ("2 m nad zemí", "Teplota"),
         LayerType.FlightPlan => ("Plánování letu (vše dohromady)", "Termika"),
         LayerType.ThermalStrength => ("Síla (W*)", "Termika"),

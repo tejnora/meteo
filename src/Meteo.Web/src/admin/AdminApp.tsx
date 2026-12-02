@@ -4,7 +4,7 @@ import MapIcon from '@mui/icons-material/Map';
 import LogoutIcon from '@mui/icons-material/Logout';
 import { useLogout, useSession, useStatus, useUsers } from './adminApi';
 import LoginForm from './LoginForm';
-import { AerodromesCard, ForecastCard, HistoryCard, ScheduleCard } from './ForecastCards';
+import { AerodromesCard, AirspacesCard, ForecastCard, HistoryCard, ScheduleCard } from './ForecastCards';
 import { UserDialog, UsersCard } from './UsersCard';
 
 /** /admin: login, forecast updates (manual, schedule, history) and user management. */
@@ -66,6 +66,7 @@ export default function AdminApp() {
               <ForecastCard status={status.data} />
               <ScheduleCard status={status.data} />
               <AerodromesCard status={status.data} />
+              <AirspacesCard status={status.data} />
             </>
           ) : (
             <CircularProgress sx={{ alignSelf: 'center' }} />

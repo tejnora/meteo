@@ -22,6 +22,8 @@ public sealed class ForecastBuilder
     private readonly ConcurrentDictionary<(string Model, DateTime Run, string Var, int Lead), (float[] Coarse, float[]? Detail)> _accumulated = new();
     private readonly Lock _windowLock = new();
     private LatLonWindow? _detailWindow;
+    private readonly ConcurrentDictionary<(string Model, DateTime Run), Task<LatLonGrid>> _soilType = new();
+    private PrecipHistory? _history;
 
     /// <summary>Static (time-invariant) fields are reused for this long, then downloaded again.</summary>
     private static readonly TimeSpan StaticMaxAge = TimeSpan.FromDays(30);
@@ -79,9 +81,16 @@ public sealed class ForecastBuilder
             vEu = await GetVerticalAsync(eu, runEu!.Value, mask, ct);
         }
 
+        // rain of the past hours (for the 24 / 48 h sums) up to the start of the newest run; the rest comes from the runs
+        _history = new PrecipHistory(_store, _client, _resampler);
+        var historyModels = new[] { runD2 is null ? null : d2, eu }.OfType<IconModel>().ToList();
+        var historyEnd = runD2 ?? runEu!.Value;
+        var historyStart = plan[0].Valid.AddHours(-48);
+        await _history.UpdateAsync(historyModels, historyStart, historyEnd, msg => Report(progress, msg, 0, 1), ct);
+
         Report(progress, $"Hladiny pro vítr: ICON-D2 {vD2?.NeededLevels.Count ?? 0}, ICON-EU {vEu?.NeededLevels.Count ?? 0}", 0, 1);
-        // 12 instantaneous single-level fields + 4 time-averaged/accumulated ones + u,v per level
-        int FilesPerHour(VerticalInfo v) => 16 + 2 * v.NeededLevels.Count;
+        // 12 instantaneous single-level fields + 4 time-averaged/accumulated ones + soil water layers + u,v per level
+        int FilesPerHour(VerticalInfo v) => 16 + Physics.SoilMoisture.LayerTopsCm.Length + 2 * v.NeededLevels.Count;
         int total = plan.Sum(p => p.Model == d2 ? FilesPerHour(vD2!) + (gap != null ? FilesPerHour(vEu!) : 0) : FilesPerHour(vEu!));
         // the first hour of each continuous block also needs the previous step of the 4 averaged fields
         int blocks = plan.Where((p, k) => k == 0 || plan[k - 1].Model != p.Model || plan[k - 1].Lead != p.Model.PreviousLead(p.Lead)).Count();
@@ -120,6 +129,13 @@ public sealed class ForecastBuilder
             pr?.Report(new ForecastProgress(msg, d, t, _client.BytesDownloaded));
     }
 
+    /// <summary>The lead itself if the model publishes it, otherwise the previous published one (3-hourly ICON-EU beyond +78 h).</summary>
+    private static int PublishedLead(IconModel m, int lead)
+    {
+        while (lead > 0 && !m.HasLead(lead)) lead--;
+        return lead;
+    }
+
     private static float[] KelvinToCelsius(float[] v)
     {
         for (int i = 0; i < v.Length; i++) v[i] -= 273.15f;
@@ -131,7 +147,7 @@ public sealed class ForecastBuilder
     {
         foreach (var (name, dst) in target.Fields)
         {
-            if (!source.Fields.TryGetValue(name, out var src)) continue;
+            if (!source.Fields.TryGetValue(name, out var src) || dst.Length != gap.Length || src.Length != gap.Length) continue;
             for (int k = 0; k < dst.Length; k++)
                 if (gap[k]) dst[k] = src[k];
         }
@@ -395,10 +411,58 @@ public sealed class ForecastBuilder
             return (Combine(a1.Coarse, a0.Coarse, f)!, Combine(a1.Detail, a0.Detail, f));
         }
         var precTask = HourlySum("tot_prec");
+        var pastTask = PastPrecipAsync();
+        tasks.Add(pastTask);
+
+        // rain of the last 24 / 48 h before the valid time: hours before the run start from the history, the rest from the run
+        // (accumulated since the start, so two steps per window)
+        async Task<(float[] P24, float[] P48, float[] Missing)> PastPrecipAsync()
+        {
+            int n = _opt.Grid.Nx * _opt.Grid.Ny;
+            var cum = await Step("tot_prec", lead);
+            var res = new List<float[]>();
+            var missing = new float[2];
+            foreach (var hours in new[] { 24, 48 })
+            {
+                var from = valid.AddHours(-hours);
+                var sum = new float[n];
+                for (var h = from; h < run && h < valid; h = h.AddHours(1))
+                {
+                    if (_history?.Get(h) is not { } ph) { missing[hours == 24 ? 0 : 1]++; continue; }
+                    for (int k = 0; k < n; k++) sum[k] += ph[k];
+                }
+                if (valid > run)
+                {
+                    int ld = from > run ? PublishedLead(m, (int)Math.Round((from - run).TotalHours)) : 0;
+                    var start = await Step("tot_prec", ld);
+                    for (int k = 0; k < n; k++) sum[k] += Math.Max(0, cum.Coarse[k] - start.Coarse[k]);
+                }
+                res.Add(sum);
+            }
+            return (res[0], res[1], missing);
+        }
         var dirTask = HourlyMean("aswdir_s");
         var difTask = HourlyMean("aswdifd_s");
         var shfTask = HourlyMean("ashfl_s");
         tasks.AddRange(new Task[] { precTask, dirTask, difTask, shfTask });
+
+        // soil moisture index of the top 9 cm (computed on the model grid, then averaged over the land cells of each 5 km cell)
+        var soilTask = Task.Run(async () =>
+        {
+            var typeTask = _soilType.GetOrAdd((m.Directory, run), _ => Task.Run(async () =>
+                LatLonGrid.FromGrib(await _client.GetFieldAsync(m.TimeInvariantSurfaceUrl(run, "soiltyp"), ct)), ct));
+            var layers = await Task.WhenAll(Physics.SoilMoisture.LayerTopsCm.Select(async depth =>
+            {
+                var f = LatLonGrid.FromGrib(await _client.GetFieldAsync(m.SoilLevelUrl(run, lead, depth, "w_so"), ct));
+                tick();
+                return f;
+            }));
+            var type = await typeTask;
+            var g = layers[0];
+            var smi = Physics.SoilMoisture.Index(layers.Select(l => l.Values).ToList(), type.Values);
+            fields[FieldNames.SoilMoisture] = _resampler.ResampleMeanWhere(new LatLonGrid(g.Ni, g.Nj, g.Lat0, g.Lon0, g.DLat, g.DLon, smi), float.IsFinite);
+        }, ct);
+        tasks.Add(soilTask);
 
         var ml = new ConcurrentDictionary<(string, int), float[]>();
         foreach (var level in vi.NeededLevels)
@@ -418,6 +482,7 @@ public sealed class ForecastBuilder
         // Precipitation of the previous hour, area-averaged.
         var prec = precTask.Result.Coarse;
         fields[FieldNames.Precip] = prec;
+        (fields[FieldNames.Precip24h], fields[FieldNames.Precip48h], fields[FieldNames.PrecipPastMissing]) = pastTask.Result;
         // Surface energy: radiation is positive downwards; DWD heat flux is positive downwards, so negate (upward = thermals).
         fields[FieldNames.RadDirect] = dirTask.Result.Coarse.Select(v => Math.Max(0, v)).ToArray();
         fields[FieldNames.RadDiffuse] = difTask.Result.Coarse.Select(v => Math.Max(0, v)).ToArray();

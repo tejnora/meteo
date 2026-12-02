@@ -1,4 +1,6 @@
-import { Box, Paper, Typography } from '@mui/material';
+import { Box, IconButton, Paper, Typography } from '@mui/material';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import type { LayerData } from '../api/types';
 import { cssColor } from '../map/colors';
 
@@ -58,5 +60,32 @@ export function PointerInfo({ text }: { text: string }) {
         {text}
       </Typography>
     </Paper>
+  );
+}
+
+const arrowSx = {
+  position: 'absolute',
+  top: '50%',
+  transform: 'translateY(-50%)',
+  width: 44,
+  height: 64,
+  borderRadius: 2,
+  color: 'rgba(0,0,0,0.75)',
+  bgcolor: 'rgba(255,255,255,0.45)',
+  '&:hover, &:active': { bgcolor: 'rgba(255,255,255,0.7)' },
+  '&.Mui-disabled': { opacity: 0.25, color: 'rgba(0,0,0,0.75)' },
+} as const;
+
+/** Semi-transparent previous/next hour buttons on the map edges (for touch screens without the keyboard arrows). */
+export function HourArrows({ canBack, canForward, onStep }: { canBack: boolean; canForward: boolean; onStep: (delta: 1 | -1) => void }) {
+  return (
+    <>
+      <IconButton aria-label="Předchozí hodina" disabled={!canBack} onClick={() => onStep(-1)} sx={{ ...arrowSx, left: 4 }}>
+        <ChevronLeftIcon sx={{ fontSize: 40 }} />
+      </IconButton>
+      <IconButton aria-label="Další hodina" disabled={!canForward} onClick={() => onStep(1)} sx={{ ...arrowSx, right: 4 }}>
+        <ChevronRightIcon sx={{ fontSize: 40 }} />
+      </IconButton>
+    </>
   );
 }
