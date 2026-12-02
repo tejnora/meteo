@@ -37,13 +37,14 @@ založil prázdnou databázi).
 
 ## Jednorázová příprava serveru
 
-Potřeba: `curl`, `jq`, `tar`, `libicu` (české formátování dat), systemd.
+Nic se neinstaluje: balík obsahuje .NET runtime i knihovnu ICU (české formátování dat) a `meteo-update.sh` potřebuje
+jen běžné nástroje `curl` nebo `wget`, `grep`, `awk`, `tar`, `sha256sum` a systemd nebo OpenRC. Server potřebuje
+glibc 2.27 nebo novější (ne musl).
+
+### systemd (Debian, Ubuntu, …)
 
 ```
-# Debian/Ubuntu
-sudo apt install curl jq libicu-dev        # na novějších verzích stačí balík libicuXX
-
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin meteo
+sudo useradd --system --no-create-home --shell "$(command -v nologin || echo /bin/false)" meteo
 sudo mkdir -p /opt/meteo/bin /opt/meteo/data /opt/meteo/tmp /etc/meteo     # /opt/meteo = externí disk (viz výše)
 sudo chown meteo:meteo /opt/meteo/data /opt/meteo/tmp
 sudo cp meteo-update.sh /opt/meteo/bin/ && sudo chmod 755 /opt/meteo/bin/meteo-update.sh
@@ -55,6 +56,27 @@ sudo systemctl enable meteo.service
 sudo /opt/meteo/bin/meteo-update.sh        # první instalace (poslední release) + start
 sudo systemctl enable --now meteo-update.timer
 ```
+
+### OpenRC (Gentoo, …)
+
+OpenRC nemá časovače: kontrolu nových verzí dělá služba `meteo-update` (`meteo-update.sh --loop`, každých 15 minut).
+Logy jdou do `/opt/meteo/log/` (`meteo.log`, `update.log`; nad 10 MB se přesunou do `*.log.1`).
+
+```
+sudo useradd --system --no-create-home --shell "$(command -v nologin || echo /bin/false)" meteo
+sudo mkdir -p /opt/meteo/bin /opt/meteo/data /opt/meteo/tmp /opt/meteo/log /etc/meteo
+sudo chown meteo:meteo /opt/meteo/data /opt/meteo/tmp /opt/meteo/log
+sudo cp meteo-update.sh /opt/meteo/bin/ && sudo chmod 755 /opt/meteo/bin/meteo-update.sh
+sudo cp meteo.initd /etc/init.d/meteo && sudo cp meteo-update.initd /etc/init.d/meteo-update
+sudo chmod 755 /etc/init.d/meteo /etc/init.d/meteo-update
+
+sudo rc-update add meteo default
+sudo /opt/meteo/bin/meteo-update.sh        # první instalace (poslední release) + start
+sudo rc-update add meteo-update default && sudo rc-service meteo-update start
+```
+
+Provoz pod OpenRC: stav `rc-service meteo status`, log `tail -f /opt/meteo/log/meteo.log` a `/opt/meteo/log/update.log`,
+návrat ke starší verzi jako níže, jen se na tu dobu zastaví `rc-service meteo-update stop`.
 
 Po prvním startu: přihlásit se na `/admin` (`admin` / `pass`) a **změnit heslo**. Předpověď se stáhne podle plánu,
 letiště z AIP hned po startu.

@@ -1,0 +1,32 @@
+#!/sbin/openrc-run
+# Meteo CR server for OpenRC (Gentoo, Alpine) – the counterpart of meteo.service.
+# Install: cp meteo.initd /etc/init.d/meteo && chmod 755 /etc/init.d/meteo && rc-update add meteo default
+
+description="Meteo CR - plachtarska predpoved"
+
+supervisor="supervise-daemon"
+command="/usr/bin/env"
+# only locally – HTTPS and the public port are handled by a reverse proxy (nginx, Caddy);
+# the BTDB database is in /opt/meteo/data/db (back it up), temp files of .NET go to the same disk
+command_args="ASPNETCORE_URLS=http://127.0.0.1:5180 ASPNETCORE_ENVIRONMENT=Production \
+Storage__DataDirectory=/opt/meteo/data/db TMPDIR=/opt/meteo/tmp DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+/opt/meteo/current/Meteo.Api"
+command_user="meteo:meteo"
+directory="/opt/meteo/current"
+output_log="/opt/meteo/log/meteo.log"
+error_log="/opt/meteo/log/meteo.log"
+respawn_delay=10
+respawn_max=0
+retry="SIGTERM/60/SIGKILL/5"
+
+depend() {
+	need net localmount
+}
+
+start_pre() {
+	# everything lives under /opt/meteo – when it is an external disk that is not mounted, do not start
+	# (the server would start an empty database on the system disk)
+	[ -x /opt/meteo/current/Meteo.Api ] || { eerror "/opt/meteo/current/Meteo.Api chybí (disk nepřipojený, nebo ještě nenainstalováno: /opt/meteo/bin/meteo-update.sh)"; return 1; }
+	checkpath -d -o meteo:meteo /opt/meteo/log
+	checkpath -f -o meteo:meteo /opt/meteo/log/meteo.log
+}

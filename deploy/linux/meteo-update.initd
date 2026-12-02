@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+# Meteo CR – checks for a new release every 15 minutes and installs it (meteo-update.sh --loop);
+# the counterpart of meteo-update.timer for OpenRC, which has no timers. Runs as root (it restarts the server).
+# Install: cp meteo-update.initd /etc/init.d/meteo-update && chmod 755 /etc/init.d/meteo-update && rc-update add meteo-update default
+
+description="Meteo CR - kontrola nove verze kazdych 15 minut"
+
+supervisor="supervise-daemon"
+command="/opt/meteo/bin/meteo-update.sh"
+command_args="--loop"
+output_log="/opt/meteo/log/update.log"
+error_log="/opt/meteo/log/update.log"
+respawn_delay=60
+respawn_max=0
+
+depend() {
+	need net localmount
+	after meteo
+}
+
+start_pre() {
+	[ -x /opt/meteo/bin/meteo-update.sh ] || { eerror "/opt/meteo/bin/meteo-update.sh chybí (disk nepřipojený?)"; return 1; }
+	checkpath -d -o meteo:meteo /opt/meteo/log
+}
