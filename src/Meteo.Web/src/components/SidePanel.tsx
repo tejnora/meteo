@@ -13,7 +13,7 @@ import type { useLayerTree } from '../useLayerTree';
 import ForecastAge from './ForecastAge';
 import AirspaceStatus from './AirspaceStatus';
 import type { UseQueryResult } from '@tanstack/react-query';
-import type { AupDay } from '../api/aup';
+import type { AupDay, AupNotice } from '../api/aup';
 
 export interface DisplayOptions {
   showRelief: boolean;
@@ -36,6 +36,23 @@ interface Props {
   airspaceNote?: string | null;
   /** Airspace use plan of ŘLP; its state is shown below the forecast update (null = no airspaces uploaded). */
   airspaceUse?: UseQueryResult<AupDay[]> | null;
+  /** Temporary areas and warnings from NOTAMs (section F of the AUP) valid at the selected hour. */
+  notices?: AupNotice[];
+}
+
+const localTime = new Intl.DateTimeFormat('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' });
+
+const ACTIVITIES: Record<string, string> = {
+  PJE: 'výsadky', OAT: 'vojenské lety', FRNG: 'střelby', WRNG: 'výstraha', GLD: 'plachtaři', UAS: 'drony',
+};
+
+/** "A1899 · NADLESI · vojenské lety (OAT) · GND – F075 · 17:00–00:00" */
+function describeNotice(n: AupNotice) {
+  const activity = ACTIVITIES[n.activity.toUpperCase()];
+  return [
+    n.notam, n.place, activity ? `${activity} (${n.activity})` : n.activity,
+    `${n.lower} – ${n.upper}`, `${localTime.format(n.fromUtc)}–${localTime.format(n.toUtc)}`,
+  ].filter(Boolean).join(' · ');
 }
 
 function Section({ title }: { title: string }) {
@@ -56,7 +73,7 @@ function hourInfo(hours: number[]) {
     : `${hours.length} hodin: ${String(hours[0]).padStart(2, '0')}:00–${String(hours[hours.length - 1]).padStart(2, '0')}:00`;
 }
 
-export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree, airspaceNote, airspaceUse }: Props) {
+export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree, airspaceNote, airspaceUse, notices }: Props) {
   const { day, hour, hourIndex, layer } = selection;
   const hours = day?.hours ?? [];
   const daily = layer?.daily ?? false;
@@ -197,6 +214,18 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
           <Typography variant="caption" color="text.secondary" sx={{ pl: 1, lineHeight: 1.3 }}>
             {airspaceNote}
           </Typography>
+        )}
+        {notices && notices.length > 0 && (
+          <Box sx={{ pl: 1 }}>
+            <Typography variant="caption" component="div" color="text.secondary" sx={{ lineHeight: 1.3, fontWeight: 600 }}>
+              Dočasně vyhlášeno NOTAMem (poloha není na mapě):
+            </Typography>
+            {notices.map((n) => (
+              <Typography key={n.notam} variant="caption" component="div" color="text.secondary" sx={{ lineHeight: 1.3 }}>
+                {describeNotice(n)}
+              </Typography>
+            ))}
+          </Box>
         )}
       </Stack>
 

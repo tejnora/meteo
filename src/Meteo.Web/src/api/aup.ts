@@ -1,6 +1,7 @@
 // Airspace Use Plan (AUP) and its updates (UUP) of ŘLP ČR, loaded by the browser straight from aup.rlp.cz (the pages
 // allow any origin). One AUP covers 06:00–06:00 UTC; the index lists the valid one with its UUPs and the next day's AUP.
-// Only section C (areas managed by the AMC: TRA/TSA) is used – areas not managed by the AMC are active as published in AIP.
+// Section C (areas managed by the AMC: TRA/TSA) gives the state of the airspaces of the map – areas not managed by the
+// AMC are active as published in AIP. Section F lists temporary areas and warnings from NOTAMs (without a position).
 import { useQuery } from '@tanstack/react-query';
 
 const BASE = 'https://aup.rlp.cz/';
@@ -17,16 +18,32 @@ export interface AupActivation {
   info: string;
 }
 
+/** A temporary restriction or warning of section F, published by a NOTAM (the AUP gives no coordinates). */
+export interface AupNotice {
+  notam: string;
+  lower: string;
+  upper: string;
+  fromUtc: Date;
+  toUtc: Date;
+  /** Place, e.g. "NADLESI", "LKPJ". */
+  place: string;
+  /** Activity code, e.g. "PJE", "OAT", "WRNG". */
+  activity: string;
+}
+
 /** The plan of one AUP day after applying its UUPs. */
 export interface AupDay {
   /** Start of the plan (06:00 UTC). */
   fromUtc: Date;
   toUtc: Date;
   activations: AupActivation[];
+  /** Section F: temporary areas and warnings from NOTAMs. */
+  notices: AupNotice[];
   /** Number of updates (UUP) applied. */
   updates: number;
 }
 
+/** A row of section C, or of section F with the NOTAM in "area", the place in "unit" and the activity in "info". */
 interface Row { no: string; area: string; lower: string; upper: string; from: string; to: string; unit: string; info: string }
 
 async function fetchText(url: string, signal?: AbortSignal) {
@@ -41,16 +58,15 @@ function parseUtc(s: string) {
   return m ? new Date(Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5])) : null;
 }
 
-/** Rows of section C ("Prostory spravovane AMC") of an AUP / UUP page. */
-function sectionC(html: string): Row[] {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+/** Rows of one section ("C/", "F/" …) of an AUP / UUP page. */
+function section(doc: Document, letter: string): Row[] {
   const rows: Row[] = [];
-  let section = '';
+  let current = '';
   for (const tr of Array.from(doc.querySelectorAll('tr'))) {
     const cells = Array.from(tr.querySelectorAll('td, th')).map((c) => (c.textContent ?? '').replace(/\s+/g, ' ').trim());
     const head = /^([A-F])\//.exec(cells[0] ?? '');
-    if (head) { section = head[1]; continue; }
-    if (section !== 'C' || cells.length < 8 || !/^\d+\.$/.test(cells[0])) continue;
+    if (head) { current = head[1]; continue; }
+    if (current !== letter || cells.length < 8 || !/^\d+\.$/.test(cells[0])) continue;
     const [no, area, lower, upper, from, to, unit, info] = cells;
     rows.push({ no, area: area.toUpperCase(), lower, upper, from, to, unit, info });
   }
@@ -64,6 +80,14 @@ function timeIn(day: Date, hhmm: string) {
   const t = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), +m[1], +m[2]));
   if (t < day) t.setUTCDate(t.getUTCDate() + 1);
   return t;
+}
+
+/** Start and end of a row; an end at or before the start (e.g. "06:00", the end of the plan) is on the next day. */
+function span(day: Date, from: string, to: string): [Date, Date] | null {
+  const f = timeIn(day, from), t = timeIn(day, to);
+  if (!f || !t) return null;
+  if (t <= f) t.setUTCDate(t.getUTCDate() + 1);
+  return [f, t];
 }
 
 async function loadPlans(signal?: AbortSignal): Promise<AupDay[]> {
@@ -84,22 +108,33 @@ async function loadPlans(signal?: AbortSignal): Promise<AupDay[]> {
 
   return Promise.all(days.map(async (d) => {
     const pages = await Promise.all([d.aup, ...d.uups].map((h) => fetchText(new URL(h, BASE).href, signal)));
-    // AUP rows by their number; an update replaces the row with the same number, "CNL" cancels it
+    // AUP rows by their number; an update replaces the row with the same number, "CNL" cancels it.
+    // Section F by the NOTAM; an update lists only its changes (NIL = none).
     const rows = new Map<string, Row>();
+    const notes = new Map<string, Row>();
     pages.forEach((html) => {
-      for (const r of sectionC(html)) {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      for (const r of section(doc, 'C')) {
         if (/CNL/i.test(r.info)) rows.delete(r.no);
         else rows.set(r.no, r);
+      }
+      for (const r of section(doc, 'F')) {
+        if (/CNL/i.test(r.info)) notes.delete(r.area);
+        else notes.set(r.area, r);
       }
     });
     const activations: AupActivation[] = [];
     for (const r of rows.values()) {
-      const fromUtc = timeIn(d.from, r.from), toUtc = timeIn(d.from, r.to);
-      // an end at or before the start (e.g. "06:00", the end of the plan) is on the next day
-      if (fromUtc && toUtc && toUtc <= fromUtc) toUtc.setUTCDate(toUtc.getUTCDate() + 1);
-      if (fromUtc && toUtc) activations.push({ area: r.area, lower: r.lower, upper: r.upper, fromUtc, toUtc, unit: r.unit, info: r.info });
+      const s = span(d.from, r.from, r.to);
+      if (s) activations.push({ area: r.area, lower: r.lower, upper: r.upper, fromUtc: s[0], toUtc: s[1], unit: r.unit, info: r.info });
     }
-    return { fromUtc: d.from, toUtc: d.to, activations, updates: d.uups.length };
+    const notices: AupNotice[] = [];
+    for (const r of notes.values()) {
+      const s = span(d.from, r.from, r.to);
+      if (s) notices.push({ notam: r.area, lower: r.lower, upper: r.upper, fromUtc: s[0], toUtc: s[1], place: r.unit, activity: r.info });
+    }
+    notices.sort((a, b) => +a.fromUtc - +b.fromUtc);
+    return { fromUtc: d.from, toUtc: d.to, activations, notices, updates: d.uups.length };
   }));
 }
 
@@ -122,6 +157,13 @@ export function activeAt(plans: AupDay[] | undefined, t: Date): Map<string, AupA
   for (const a of plan.activations)
     if (t >= a.fromUtc && t < a.toUtc) active.set(a.area, [...(active.get(a.area) ?? []), a]);
   return active;
+}
+
+/** Section F items (NOTAM areas and warnings) valid at a moment. */
+export function noticesAt(plans: AupDay[] | undefined, t: Date | null): AupNotice[] {
+  if (!t) return [];
+  const plan = plans?.find((p) => t >= p.fromUtc && t < p.toUtc);
+  return plan?.notices.filter((n) => t >= n.fromUtc && t < n.toUtc) ?? [];
 }
 
 /** Designators managed by the AMC in any loaded plan (beyond the TRA/TSA naming rule). */

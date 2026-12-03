@@ -6,7 +6,7 @@ import type { LngLat } from 'maplibre-gl';
 import { fetchPoint, prefetchHours, useAerodromes, useAirspaces, useBaseMap, useForecast, useLayer, type LayerRequest } from './api/client';
 import { describeAerodrome, type AerodromeProps } from './map/aerodromes';
 import { describeAirspaces, pragueToUtc, withState, type AirspaceProps } from './map/airspaces';
-import { useAirspaceUse } from './api/aup';
+import { noticesAt, useAirspaceUse } from './api/aup';
 import { useSelection } from './useSelection';
 import { useCollapsedGroups } from './useCollapsedGroups';
 import { useLegendOpen } from './useLegendOpen';
@@ -55,6 +55,12 @@ export default function App() {
     ? 'Pro tento den ŘLP ještě nevydalo plán využití (AUP) – TRA/TSA bez stavu.'
     : null;
   const hasAirspaces = (airspaces.data?.features.length ?? 0) > 0;
+  // temporary areas from NOTAMs (section F of the AUP): no coordinates, listed under the airspace switch
+  const notices = useMemo(
+    () => noticesAt(airspaceUse.data, moment),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [airspaceUse.data, momentKey],
+  );
 
   const request: LayerRequest | null =
     info && day && layerInfo && (hour != null || layerInfo.daily)
@@ -139,6 +145,7 @@ export default function App() {
       info={info} selection={selection} display={display} onDisplayChange={setDisplay} onExport={onExport}
       collapsed={collapsed} tree={tree} airspaceNote={display.showAirspaces ? aupNote : null}
       airspaceUse={hasAirspaces && display.showAirspaces ? airspaceUse : null}
+      notices={display.showAirspaces ? notices : undefined}
     />
   );
   const error = forecast.error?.message ?? layer.error?.message ?? baseMap.error?.message ?? null;
