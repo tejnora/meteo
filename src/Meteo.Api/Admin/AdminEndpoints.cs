@@ -5,6 +5,7 @@ using Meteo.Api.Airspaces;
 using Meteo.Api.Cqrs;
 using Meteo.Api.Forecast;
 using Meteo.Api.Forecast.Commands;
+using Meteo.Api.Turnpoints;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 
@@ -137,6 +138,23 @@ public static class AdminEndpoints
         secured.MapDelete("/airspaces", async (IDispatcher d, CancellationToken ct) =>
         {
             await d.SendAsync(new DeleteAirspacesCommand(), ct);
+            return Results.NoContent();
+        });
+
+        // the SeeYou .cup file as the raw request body (?name=file name)
+        secured.MapPost("/turnpoints", async (string? name, HttpContext http, IDispatcher d, CancellationToken ct) =>
+        {
+            if (http.Request.ContentLength > TurnpointService.MaxFileBytes)
+                throw new AdminException($"Soubor je větší než {TurnpointService.MaxFileBytes / 1024 / 1024} MB.");
+            using var ms = new MemoryStream();
+            await http.Request.Body.CopyToAsync(ms, ct);
+            if (ms.Length > TurnpointService.MaxFileBytes) throw new AdminException($"Soubor je větší než {TurnpointService.MaxFileBytes / 1024 / 1024} MB.");
+            return Results.Ok(await d.SendAsync(new UploadTurnpointsCommand(name ?? "", ms.ToArray(), http.User.Identity!.Name!), ct));
+        });
+
+        secured.MapDelete("/turnpoints", async (IDispatcher d, CancellationToken ct) =>
+        {
+            await d.SendAsync(new DeleteTurnpointsCommand(), ct);
             return Results.NoContent();
         });
 

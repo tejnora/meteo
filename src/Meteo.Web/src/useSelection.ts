@@ -80,3 +80,15 @@ export function groupLayers(layers: LayerInfo[]): [string, LayerInfo[]][] {
   for (const l of layers) groups.set(l.group, [...(groups.get(l.group) ?? []), l]);
   return [...groups.entries()];
 }
+
+/** Layers of one group that are slices at different heights (ridge forecast): shown as one item with a height slider. */
+export function isSliceGroup(layers: LayerInfo[]) {
+  return layers.length > 1 && layers.every((l) => /^Slope-\d+$/.test(l.id));
+}
+
+export const sliceHeight = (l: LayerInfo) => Number(l.id.split('-')[1]);
+
+/** The slice that stands for the group: the selected one, otherwise 600 m (just above the crest) or the middle one. */
+export function sliceRepresentative(layers: LayerInfo[], selectedId: string | undefined) {
+  return layers.find((l) => l.id === selectedId) ?? layers.find((l) => sliceHeight(l) === 600) ?? layers[Math.floor(layers.length / 2)];
+}

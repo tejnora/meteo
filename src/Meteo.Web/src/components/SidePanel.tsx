@@ -8,7 +8,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import DownloadIcon from '@mui/icons-material/Download';
 import type { ForecastInfo } from '../api/types';
-import { groupLayers, type Selection } from '../useSelection';
+import { groupLayers, isSliceGroup, sliceHeight, sliceRepresentative, type Selection } from '../useSelection';
 import type { useLayerTree } from '../useLayerTree';
 import ForecastAge from './ForecastAge';
 import AirspaceStatus from './AirspaceStatus';
@@ -21,6 +21,7 @@ export interface DisplayOptions {
   showArrows: boolean;
   showAerodromes: boolean;
   showAirspaces: boolean;
+  showTurnpoints: boolean;
 }
 
 interface Props {
@@ -38,6 +39,8 @@ interface Props {
   airspaceUse?: UseQueryResult<AupDay[]> | null;
   /** Temporary areas and warnings from NOTAMs (section F of the AUP) valid at the selected hour. */
   notices?: AupNotice[];
+  /** Turn points exist (entered in the administration): their switch is shown. */
+  hasTurnpoints?: boolean;
 }
 
 const localTime = new Intl.DateTimeFormat('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' });
@@ -73,7 +76,7 @@ function hourInfo(hours: number[]) {
     : `${hours.length} hodin: ${String(hours[0]).padStart(2, '0')}:00–${String(hours[hours.length - 1]).padStart(2, '0')}:00`;
 }
 
-export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree, airspaceNote, airspaceUse, notices }: Props) {
+export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree, airspaceNote, airspaceUse, notices, hasTurnpoints }: Props) {
   const { day, hour, hourIndex, layer } = selection;
   const hours = day?.hours ?? [];
   const daily = layer?.daily ?? false;
@@ -171,7 +174,48 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
                 />
               </ListItemButton>
               <Collapse in={open} timeout="auto" unmountOnExit>
-                {layers.map((l) => (
+                {isSliceGroup(layers) && (() => {
+                  // slices at different heights: one item + a height slider
+                  const rep = sliceRepresentative(layers, layer?.id);
+                  const heights = layers.map(sliceHeight);
+                  const active = rep.id === layer?.id;
+                  return (
+                    <Box sx={{ pl: 4.5, pr: 1 }}>
+                      <ListItemButton
+                        selected={active}
+                        ref={active && !tree.cursorGroup ? cursorRef : undefined}
+                        onClick={() => tree.clickLayer(rep.id)}
+                        sx={{ borderRadius: 1, py: 0.25, ml: -4.5, pl: 4.5 }}
+                      >
+                        <ListItemText primary={`Řez ve výšce ${sliceHeight(rep)} m n. m.`} />
+                      </ListItemButton>
+                      {/* the slider keeps ↑/↓ for the height; ←/→ change the hour as everywhere else */}
+                      <Box
+                        onKeyDownCapture={(e) => {
+                          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          selection.step(e.key === 'ArrowRight' ? 1 : -1);
+                        }}
+                      >
+                      <Slider
+                        size="small"
+                        value={sliceHeight(rep)}
+                        min={Math.min(...heights)}
+                        max={Math.max(...heights)}
+                        step={null}
+                        marks={heights.map((h) => ({ value: h, label: h % 100 === 0 && (h - heights[0]) % 200 === 0 ? `${h}` : undefined }))}
+                        valueLabelDisplay="auto"
+                        valueLabelFormat={(v) => `${v} m`}
+                        onChange={(_, v) => tree.clickLayer(`Slope-${v as number}`)}
+                        aria-label="Výška řezu"
+                        sx={{ mt: 0.5, mb: 1.5 }}
+                      />
+                      </Box>
+                    </Box>
+                  );
+                })()}
+                {!isSliceGroup(layers) && layers.map((l) => (
                   <ListItemButton
                     key={l.id}
                     selected={l.id === layer?.id}
@@ -206,6 +250,12 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
           control={<Switch size="small" checked={display.showAerodromes} onChange={(e) => onDisplayChange({ ...display, showAerodromes: e.target.checked })} />}
           label="Letiště (AIP)"
         />
+        {hasTurnpoints && (
+          <FormControlLabel
+            control={<Switch size="small" checked={display.showTurnpoints} onChange={(e) => onDisplayChange({ ...display, showTurnpoints: e.target.checked })} />}
+            label="Otočné body pro svah"
+          />
+        )}
         <FormControlLabel
           control={<Switch size="small" checked={display.showAirspaces} onChange={(e) => onDisplayChange({ ...display, showAirspaces: e.target.checked })} />}
           label="Vzdušné prostory"
@@ -234,7 +284,7 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
       </Button>
 
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 2 }}>
-        Kolečko myši = zoom, tažení = posun, ←/→ = hodina, ↑/↓ = vrstva; na skupině ←/→ = sbalit/rozbalit.
+        Kolečko myši = zoom, tažení = posun, ←/→ = hodina, ↑/↓ = vrstva (u svahu výška řezu); na skupině ←/→ = sbalit/rozbalit.
       </Typography>
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1, fontSize: 11 }}>
         Data: Deutscher Wetterdienst (ICON). Letiště: AIP ČR, ŘLP ČR. Reliéf: Copernicus GLO-90 DEM. Hranice: Natural Earth.

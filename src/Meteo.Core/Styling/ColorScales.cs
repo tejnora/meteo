@@ -87,6 +87,22 @@ public sealed record ColorScale(string Title, string Unit, double[] Levels, stri
         new[] { "#FFF1A8", "#FDB54E", "#E4570B" },
         new[] { "slabá termika", "dobrá termika", "výborná termika" });
 
+    /// <summary>Vertical air motion in a slice of the ridge forecast; the first level covers the whole slice.</summary>
+    public static ColorScale SlopeLift { get; } = new("Stoupání / klesání vzduchu", "m/s",
+        new[] { -100, -2, -1, -0.3, 0.3, 0.7, 1.2, 2, 3 },
+        new[] { "#2C5AA0", "#5B8FD1", "#A9C8EC", "#F2F2F2", "#FFF3A6", "#FDD567", "#F9A13A", "#E8613A", "#B7262F" },
+        new[] { "klesání > 2 m/s", "klesání 1–2", "klesání 0,3–1", "±0,3 m/s", "stoupání 0,3", "0,7", "1,2", "2", "≥ 3 m/s" });
+
+    public const string SlopeTerrain = "#7A6A58";
+    public const string SlopeArea = "#505050";
+    public const string SlopeContour = "#6B4F2E";
+    public const string SlopeCrest = "#3B2412";
+    public const string SlopeDisruptionHatch = "#8E44AD";
+    public const string SlopeShowerHatch = "#1F6FD1";
+    /// <summary>Ideal track by lift: 0,5–1 / 1–2 / ≥ 2 m/s.</summary>
+    public static readonly (double Min, string Color, double Width)[] SlopeTrack =
+        [(0.5, "#00A8A8", 3), (1.0, "#007A7A", 4.5), (2.0, "#003D3D", 6)];
+
     public const string BlueThermalSymbol = "#1E6FD9";
     public const string CumulusSymbolFill = "#FFFFFF";
     public const string CumulusSymbolStroke = "#5B6B7C";

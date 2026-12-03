@@ -74,6 +74,15 @@ export function useAirspaces() {
   });
 }
 
+/** Turn points entered in the administration (GeoJSON points). */
+export function useTurnpoints() {
+  return useQuery({
+    queryKey: ['turnpoints'],
+    queryFn: ({ signal }) => getJson<FeatureCollection>('/api/turnpoints', signal, 'no-cache'), // always revalidate (ETag → 304)
+    staleTime: 10 * 60_000,
+  });
+}
+
 /** Aerodromes of the Czech AIP (GeoJSON); refreshed by the server every AIRAC cycle. */
 export function useAerodromes() {
   return useQuery({

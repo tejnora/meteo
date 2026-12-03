@@ -37,6 +37,23 @@ export interface AdminStatus {
   version: string;
   aerodromes: { running: boolean; count: number; importedUtc: string | null; wef: string | null; lastError: string | null; trigger: string | null };
   airspaces: AirspaceState;
+  turnpoints: TurnpointState;
+}
+
+export interface Turnpoint {
+  name: string;
+  code: string | null;
+  lat: number;
+  lon: number;
+  elevationM: number | null;
+}
+
+export interface TurnpointState {
+  fileName: string | null;
+  uploadedUtc: string | null;
+  uploadedBy: string | null;
+  points: Turnpoint[];
+  warnings: string[];
 }
 
 export interface AirspaceState {
@@ -180,5 +197,11 @@ export const useSaveAirspaceHeight = () =>
   useAdminMutation((maxHeightM: number | null) => request<void>('PUT', '/api/admin/airspaces/settings', { maxHeightM }), [keys.status]);
 
 export const useDeleteAirspaces = () => useAdminMutation(() => request<void>('DELETE', '/api/admin/airspaces'), [keys.status]);
+
+/** The SeeYou .cup file is sent as it is (bytes) – the server detects UTF-8 or Windows-1250. */
+export const useUploadTurnpoints = () =>
+  useAdminMutation((file: File) => request<TurnpointState>('POST', `/api/admin/turnpoints?name=${encodeURIComponent(file.name)}`, file), [keys.status]);
+
+export const useDeleteTurnpoints = () => useAdminMutation(() => request<void>('DELETE', '/api/admin/turnpoints'), [keys.status]);
 
 export const useImportAerodromes = () => useAdminMutation(() => request<void>('POST', '/api/admin/aerodromes/import'), [keys.status]);

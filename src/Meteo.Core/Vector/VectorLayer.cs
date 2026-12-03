@@ -2,7 +2,10 @@ using NetTopologySuite.Geometries;
 
 namespace Meteo.Core.Vector;
 
-/// <summary>What can be displayed. <see cref="Height"/> is used by <see cref="LayerType.Wind"/>: 0 = 10 m above ground, otherwise m AMSL.</summary>
+/// <summary>
+/// What can be displayed. <see cref="Height"/> is used by <see cref="LayerType.Wind"/> (0 = 10 m above ground, otherwise
+/// m AMSL) and <see cref="LayerType.Slope"/> (height of the slice, m AMSL).
+/// </summary>
 public readonly record struct LayerKind(LayerType Type, int Height = 0)
 {
     public static LayerKind CloudLow => new(LayerType.CloudLow);
@@ -13,6 +16,7 @@ public readonly record struct LayerKind(LayerType Type, int Height = 0)
     public static LayerKind Temperature2m => new(LayerType.Temperature2m);
     public static LayerKind PrecipPast => new(LayerType.PrecipPast);
     public static LayerKind SoilMoisture => new(LayerType.SoilMoisture);
+    public static LayerKind Slope(int heightAmsl) => new(LayerType.Slope, heightAmsl);
 
     /// <summary>Thermal layers computed on the 1 km grid by <see cref="Physics.ThermalModel"/>.</summary>
     public bool IsThermal => Type >= LayerType.ThermalStrength;
@@ -29,6 +33,7 @@ public readonly record struct LayerKind(LayerType Type, int Height = 0)
         LayerType.Temperature2m => "Teplota 2 m nad zemí",
         LayerType.PrecipPast => "Srážky za posledních 48 h",
         LayerType.SoilMoisture => "Vlhkost půdy (0–9 cm)",
+        LayerType.Slope => $"Svah {Height} m n. m. – stoupání, vítr, stopa",
         LayerType.ThermalStrength => "Síla termiky (W*)",
         LayerType.ThermalCeiling => "Výška termiky / základny Cu",
         LayerType.Overdevelopment => "Riziko přerůstání do přeháněk",
@@ -50,6 +55,8 @@ public enum LayerType
     PrecipPast,
     /// <summary>Soil moisture index of the top soil: the sun first evaporates the water before it heats the air.</summary>
     SoilMoisture,
+    /// <summary>Ridge forecast Horušice – Podmoklany: slice at a height AMSL (lift, wind, showers, ideal track).</summary>
+    Slope,
     // keep the thermal layers last: LayerKind.IsThermal compares with ThermalStrength
     ThermalStrength, ThermalCeiling, Overdevelopment, Spreading, ThermalEnd, Lee, Convergence,
     SolarRadiation, SolarDaily,
@@ -116,4 +123,6 @@ public sealed class VectorLayer
     /// <summary>Distance of neighbouring symbols on their lattice (m).</summary>
     public double SymbolSpacing { get; init; }
     public List<LegendItem> Legend { get; } = new();
+    /// <summary>Area the layer covers when it is smaller than the forecast grid (lon/lat), so a map can zoom to it.</summary>
+    public (double West, double South, double East, double North)? Bounds { get; init; }
 }

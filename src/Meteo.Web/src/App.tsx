@@ -3,7 +3,8 @@ import { Box, Drawer, Fab, LinearProgress, useMediaQuery, useTheme } from '@mui/
 import MenuIcon from '@mui/icons-material/Menu';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LngLat } from 'maplibre-gl';
-import { fetchPoint, prefetchHours, useAerodromes, useAirspaces, useBaseMap, useForecast, useLayer, type LayerRequest } from './api/client';
+import { fetchPoint, prefetchHours, useAerodromes, useAirspaces, useBaseMap, useForecast, useLayer, useTurnpoints, type LayerRequest } from './api/client';
+import { describeTurnpoint, type TurnpointProps } from './map/turnpoints';
 import { describeAerodrome, type AerodromeProps } from './map/aerodromes';
 import { describeAirspaces, pragueToUtc, withState, type AirspaceProps } from './map/airspaces';
 import { noticesAt, useAirspaceUse } from './api/aup';
@@ -29,18 +30,21 @@ export default function App() {
   const wide = useMediaQuery(theme.breakpoints.up('md'));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const legend = useLegendOpen(wide);
-  const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true, showAerodromes: true, showAirspaces: true });
+  const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true, showAerodromes: true, showAirspaces: true, showTurnpoints: true });
 
   const forecast = useForecast();
   const info = forecast.data;
   const baseMap = useBaseMap();
   const aerodromes = useAerodromes();
   const airspaces = useAirspaces();
+  const turnpoints = useTurnpoints();
   const airspaceUse = useAirspaceUse();
   const selection = useSelection(info);
   const { collapsed, toggle: toggleGroup } = useCollapsedGroups();
   const tree = useLayerTree(info?.layers, selection, collapsed, toggleGroup);
   const { day, hour, layer: layerInfo } = selection;
+  // turn points belong to the ridge forecast: only on its layers
+  const hasTurnpoints = (turnpoints.data?.features.length ?? 0) > 0 && /^Slope-/.test(layerInfo?.id ?? '');
 
   // airspace state at the selected hour (daily layers: noon); TRA/TSA from the AUP/UUP of ŘLP
   const moment = day ? pragueToUtc(day.date, hour ?? 12) : null;
@@ -102,9 +106,9 @@ export default function App() {
   const [pointer, setPointer] = useState<LngLat | null>(null);
   const [pointerText, setPointerText] = useState('');
   const [aerodromeText, setAerodromeText] = useState('');
-  const onPointer = useCallback((p: LngLat | null, ad: AerodromeProps | null, spaces: AirspaceProps[]) => {
+  const onPointer = useCallback((p: LngLat | null, ad: AerodromeProps | null, spaces: AirspaceProps[], tp: TurnpointProps | null) => {
     setPointer(p);
-    setAerodromeText([ad ? describeAerodrome(ad) : '', describeAirspaces(spaces)].filter(Boolean).join('\n'));
+    setAerodromeText([tp ? describeTurnpoint(tp) : '', ad ? describeAerodrome(ad) : '', describeAirspaces(spaces)].filter(Boolean).join('\n'));
   }, []);
   const pointAbort = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -146,6 +150,7 @@ export default function App() {
       collapsed={collapsed} tree={tree} airspaceNote={display.showAirspaces ? aupNote : null}
       airspaceUse={hasAirspaces && display.showAirspaces ? airspaceUse : null}
       notices={display.showAirspaces ? notices : undefined}
+      hasTurnpoints={hasTurnpoints}
     />
   );
   const error = forecast.error?.message ?? layer.error?.message ?? baseMap.error?.message ?? null;
@@ -176,6 +181,8 @@ export default function App() {
             showAerodromes={display.showAerodromes}
             airspaces={airspacesNow}
             showAirspaces={display.showAirspaces}
+            turnpoints={turnpoints.data ?? null}
+            showTurnpoints={hasTurnpoints && display.showTurnpoints}
             onPointer={onPointer}
           />
           </Suspense>

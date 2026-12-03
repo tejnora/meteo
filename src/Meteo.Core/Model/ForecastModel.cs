@@ -78,6 +78,11 @@ public sealed class ForecastOptions
     /// are computed from them directly (about 3.4 MB more per ICON-D2 hour). False = everything from the 5 km grid.
     /// </summary>
     public bool KeepDetail { get; init; } = true;
+    /// <summary>
+    /// Keep the ICON-D2 wind (all model levels) and temperature in full resolution on the window of the ridge forecast
+    /// (<see cref="SlopeSite"/>): about 10 more model-level files per ICON-D2 hour.
+    /// </summary>
+    public bool SlopeForecast { get; init; } = true;
     /// <summary>Folder for processed 5 km fields (not raw GRIB).</summary>
     public string CacheDirectory { get; init; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Meteo", "cache");

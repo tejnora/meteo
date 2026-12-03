@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { LayerInfo } from './api/types';
-import { groupLayers, type Selection } from './useSelection';
+import { groupLayers, isSliceGroup, sliceHeight, sliceRepresentative, type Selection } from './useSelection';
 
 type TreeItem = { kind: 'group'; group: string } | { kind: 'layer'; layer: LayerInfo };
 
@@ -8,6 +8,7 @@ type TreeItem = { kind: 'group'; group: string } | { kind: 'layer'; layer: Layer
  * Keyboard navigation of the layer tree in the panel: ↑/↓ walk over the visible items (group headers and the layers of
  * expanded groups); on a layer it becomes the selected layer, on a group header only the header is highlighted.
  * On a group header ← collapses and → expands it (→ on an expanded group goes to its first layer).
+ * On a slice (ridge forecast) ↑/↓ change its height by one step; beyond the highest/lowest they leave the group.
  */
 export function useLayerTree(
   layers: LayerInfo[] | undefined, selection: Selection, collapsed: ReadonlySet<string>, toggleGroup: (group: string) => void,
@@ -18,9 +19,10 @@ export function useLayerTree(
   const items = useMemo<TreeItem[]>(
     () => groupLayers(layers ?? []).flatMap(([group, ls]): TreeItem[] => [
       { kind: 'group', group },
-      ...(collapsed.has(group) ? [] : ls.map((layer): TreeItem => ({ kind: 'layer', layer }))),
+      // slices at different heights are one item (the height is chosen by a slider)
+      ...(collapsed.has(group) ? [] : (isSliceGroup(ls) ? [sliceRepresentative(ls, selection.layer?.id)] : ls).map((layer): TreeItem => ({ kind: 'layer', layer }))),
     ]),
-    [layers, collapsed],
+    [layers, collapsed, selection.layer?.id],
   );
 
   const current = selection.layer;
@@ -41,7 +43,24 @@ export function useLayerTree(
     [selection],
   );
 
-  const move = useCallback((delta: 1 | -1) => goTo(items[position + delta]), [goTo, items, position]);
+  const move = useCallback(
+    (delta: 1 | -1) => {
+      // a slice: ↑ = one step higher, ↓ = one step lower
+      if (!cursorGroup && current && layers) {
+        const group = layers.filter((l) => l.group === current.group);
+        if (isSliceGroup(group)) {
+          const heights = group.map(sliceHeight).sort((a, b) => a - b);
+          const next = heights[heights.indexOf(sliceHeight(current)) - delta];
+          if (next != null) {
+            selection.setLayer(group.find((l) => sliceHeight(l) === next)!.id);
+            return;
+          }
+        }
+      }
+      goTo(items[position + delta]);
+    },
+    [cursorGroup, current, layers, selection, goTo, items, position],
+  );
 
   /** ←/→ on a group header; returns false when the cursor is on a layer (the caller changes the hour). */
   const horizontal = useCallback(

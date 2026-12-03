@@ -14,7 +14,9 @@ using Meteo.Core.Export;
 using Meteo.Core.Geo;
 using Meteo.Core.Vector;
 
-var outDir = args.Length > 0 ? args[0] : FindRepoResources();
+//  - Ridge terrain (100 m) of the slope forecast from Copernicus GLO-30 DEM: "--slope" writes only slope_dem.bin
+var slopeOnly = args.Contains("--slope");
+var outDir = args.FirstOrDefault(a => !a.StartsWith("--")) ?? FindRepoResources();
 Directory.CreateDirectory(outDir);
 var cacheDir = Path.Combine(Path.GetTempPath(), "meteo-geoprep");
 Directory.CreateDirectory(cacheDir);
@@ -25,6 +27,28 @@ using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
 http.DefaultRequestHeaders.UserAgent.ParseAdd("Meteo-GeoPrep/1.0");
 var proj = UtmProjection.Zone33;
 var reducer = new GeometryPrecisionReducer(new PrecisionModel(1.0));
+
+// ---------------- Slope terrain (always) ----------------
+{
+    var sg = Meteo.Core.Model.SlopeSite.TerrainGrid;
+    var ssum = new double[sg.Nx * sg.Ny];
+    var scnt = new int[ssum.Length];
+    var dummy = new FineAcc(1);
+    foreach (int lat in new[] { 49, 50 })
+        foreach (int lon in new[] { 15, 16 })
+        {
+            string name = $"Copernicus_DSM_COG_10_N{lat:00}_00_E{lon:000}_00_DEM";
+            string file = await Download($"https://copernicus-dem-30m.s3.amazonaws.com/{name}/{name}.tif", Path.Combine(cacheDir, name + ".tif"));
+            AccumulateTile(file, sg, proj, ssum, scnt, new GridDefinition(0, 0, 1, 1, 1), dummy, 1);
+        }
+    var elev = new float[ssum.Length];
+    for (int k = 0; k < elev.Length; k++) elev[k] = scnt[k] > 0 ? (float)(ssum[k] / scnt[k]) : float.NaN;
+    int missing = elev.Count(v => !float.IsFinite(v));
+    if (missing > 0) throw new InvalidOperationException($"Slope DEM: {missing} cells without data");
+    using (var fs = File.Create(Path.Combine(outDir, "slope_dem.bin"))) Meteo.Core.Geo.SlopeTerrain.WriteElevation(fs, sg, elev);
+    Console.WriteLine($"slope_dem.bin: {sg.Nx}x{sg.Ny} × {sg.CellSize} m, {elev.Min():F0}–{elev.Max():F0} m");
+}
+if (slopeOnly) return;
 
 // ---------------- Border ----------------
 var neFile = await Download("https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson",
@@ -155,7 +179,7 @@ static Geometry ProjectGeometry(Geometry g, UtmProjection proj)
     return copy.IsValid ? copy : NetTopologySuite.Geometries.Utilities.GeometryFixer.Fix(copy);
 }
 
-static void AccumulateTile(string file, GridDefinition grid, UtmProjection proj, double[] sum, int[] cnt, GridDefinition fineGrid, FineAcc fine)
+static void AccumulateTile(string file, GridDefinition grid, UtmProjection proj, double[] sum, int[] cnt, GridDefinition fineGrid, FineAcc fine, int stride = 2)
 {
     using var tif = Tiff.Open(file, "r") ?? throw new InvalidOperationException($"Cannot open {file}");
     int width = tif.GetField(TiffTag.IMAGEWIDTH)[0].ToInt();
@@ -191,12 +215,12 @@ static void AccumulateTile(string file, GridDefinition grid, UtmProjection proj,
         }
     }
 
-    // Accumulate each DEM pixel (subsampled by 2 for speed) into the target grid cell (box mean).
+    // Accumulate each DEM pixel (subsampled by `stride` for speed) into the target grid cell (box mean).
     int used = 0;
-    for (int y = 0; y < height; y += 2)
+    for (int y = 0; y < height; y += stride)
     {
         double lat = lat0 - (y + 0.5) * dLat;
-        for (int x = 0; x < width; x += 2)
+        for (int x = 0; x < width; x += stride)
         {
             float v = raster[y * width + x];
             if (!float.IsFinite(v) || v < -500) continue;

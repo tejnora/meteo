@@ -21,6 +21,13 @@ public static class LayerJson
             w.WriteString("subtitle", layer.Subtitle);
             w.WriteNumber("opacity", layer.Opacity);
             w.WriteNumber("symbolSpacing", layer.SymbolSpacing);
+            if (layer.Bounds is { } b)
+            {
+                // [west, south, east, north] – the map zooms here when the layer covers only a small area
+                w.WriteStartArray("bbox");
+                foreach (var v in new[] { b.West, b.South, b.East, b.North }) w.WriteNumberValue(Math.Round(v, 4));
+                w.WriteEndArray();
+            }
             w.WriteStartArray("legend");
             foreach (var l in layer.Legend)
             {

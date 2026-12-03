@@ -343,6 +343,133 @@ public sealed class LayerBuilder
         return layer;
     }
 
+    // ---- ridge forecast ----------------------------------------------------------------------------------
+
+    /// <summary>Distance (m) the slope view reaches beyond the ends of the ridge axis and to each side of it.</summary>
+    public const double SlopeViewBeyond = 3000, SlopeViewSide = 7000;
+
+    /// <summary>A slice of the ridge forecast: lift, terrain above the slice, wind, showers, thermal breakup, ideal track.</summary>
+    public VectorLayer BuildSlope(Physics.SlopeModel.SlopeHour? hour, Physics.SlopeSlice? slice, Physics.SlopeModel model, int height, string subtitle)
+    {
+        var terrain = model.Terrain;
+        var g = terrain.Grid;
+        var gf = new GeometryFactory();
+
+        // the view: a band along the ridge axis (not the whole computation window)
+        (double X, double Y) P(double along, double across) =>
+            (terrain.AxisStart.X + terrain.Along.X * along + terrain.Across.X * across,
+             terrain.AxisStart.Y + terrain.Along.Y * along + terrain.Across.Y * across);
+        var corners = new[] { P(-SlopeViewBeyond, -SlopeViewSide), P(terrain.AxisLength + SlopeViewBeyond, -SlopeViewSide),
+                              P(terrain.AxisLength + SlopeViewBeyond, SlopeViewSide), P(-SlopeViewBeyond, SlopeViewSide) };
+        var area = gf.CreatePolygon(corners.Append(corners[0]).Select(c => new Coordinate(c.X, c.Y)).ToArray());
+        var env = area.EnvelopeInternal;
+        var (w, s) = UtmProjection.Zone33.Inverse(env.MinX, env.MinY);
+        var (e, n) = UtmProjection.Zone33.Inverse(env.MaxX, env.MaxY);
+        var layer = new VectorLayer
+        {
+            Title = $"{SlopeSite.Name} · {height} m n. m.", Subtitle = subtitle, Opacity = 0.8, Bounds = (w, s, e, n),
+        };
+        Geometry Clip(Geometry geo) => geo.IsEmpty ? geo : geo.Intersection(area);
+
+        void AddRelief()
+        {
+            // contour lines of the terrain every 50 m (thicker every 100 m) and the crest line
+            for (int level = 250; level <= 850; level += 50)
+            {
+                var lines = Clip(Contour(terrain.Elevation, level, g).Boundary);
+                if (!lines.IsEmpty) layer.Lines.Add(new StyledLine(lines, ColorScale.SlopeContour, level % 100 == 0 ? 0.9 : 0.4));
+            }
+            var crest = model.CrestOffsets;
+            var pts = Enumerable.Range(0, crest.Length).Select(i => terrain.SectionPoint(i, crest[i])).Select(c => new Coordinate(c.X, c.Y)).ToArray();
+            if (pts.Length >= 2) layer.Lines.Add(new StyledLine(gf.CreateLineString(pts), ColorScale.SlopeCrest, 2.5));
+            layer.Lines.Add(new StyledLine(area.Boundary, ColorScale.SlopeArea, 1.5, Dashed: true));
+        }
+
+        if (hour is null || slice is null)
+        {
+            AddRelief();
+            layer.Legend.Add(new LegendItem(ColorScale.SlopeCrest, "hrana svahu"));
+            layer.Legend.Add(new LegendItem("#FFFFFF", "svah jen pro předpověď z ICON-D2 (první 2 dny)"));
+            return layer;
+        }
+
+        for (int l = 0; l < ColorScale.SlopeLift.Levels.Length; l++)
+        {
+            var band = Clip(Contour(slice.Lift, ColorScale.SlopeLift.Levels[l], g));
+            if (!band.IsEmpty) layer.Polygons.Add(new StyledPolygon(band, ColorScale.SlopeLift.Colors[l], Value: ColorScale.SlopeLift.Levels[l]));
+        }
+        var ground = Clip(Contour(terrain.Elevation, height, g));
+        if (!ground.IsEmpty) layer.Polygons.Add(new StyledPolygon(ground, ColorScale.SlopeTerrain, ColorScale.SlopeCrest, 1, Value: height));
+
+        var broken = Clip(Contour(slice.Disruption, 0.5, g));
+        if (!broken.IsEmpty)
+            layer.Polygons.Add(new StyledPolygon(broken, null, Value: 0.5, Hatch: ColorScale.SlopeDisruptionHatch, HatchSpacing: 7, HatchBackslash: true));
+        if (hour.Shower is { } shower)
+        {
+            var rain = Clip(Contour(shower, 0.1, g));
+            if (!rain.IsEmpty) layer.Polygons.Add(new StyledPolygon(rain, null, Value: 0.1, Hatch: ColorScale.SlopeShowerHatch, HatchSpacing: 6));
+        }
+        if (hour.Thunder is { } thunder)
+        {
+            var storm = Clip(Contour(thunder, 0.5, g));
+            if (!storm.IsEmpty) layer.Polygons.Add(new StyledPolygon(storm, null, ColorScale.ThunderStroke, 2.5, Dashed: true, Value: 1));
+        }
+        AddRelief();
+
+        // wind in the slice every 1.6 km inside the view
+        int step = Math.Max(1, (int)Math.Round(1600 / g.CellSize));
+        for (int j = step / 2; j < g.Ny; j += step)
+            for (int i = step / 2; i < g.Nx; i += step)
+            {
+                int k = j * g.Nx + i;
+                double x = g.CenterX(i), y = g.CenterY(j);
+                var (along, across) = terrain.ToAxis(x, y);
+                along *= SlopeTerrain.SectionSpacing;
+                if (along < -SlopeViewBeyond || along > terrain.AxisLength + SlopeViewBeyond || Math.Abs(across) > SlopeViewSide) continue;
+                if (float.IsFinite(slice.U[k]) && float.IsFinite(slice.V[k]))
+                    layer.Arrows.Add(new WindArrow(x, y, slice.U[k], slice.V[k]));
+            }
+
+        // ideal track: continuous pieces of the same lift class
+        int Class(float lift) => Array.FindLastIndex(ColorScale.SlopeTrack, c => lift >= c.Min);
+        var run = new List<Coordinate>();
+        int runClass = -1;
+        void Flush()
+        {
+            if (run.Count >= 2 && runClass >= 0)
+            {
+                var (_, color, width) = ColorScale.SlopeTrack[runClass];
+                layer.Lines.Add(new StyledLine(gf.CreateLineString(run.ToArray()), color, width));
+            }
+            run.Clear();
+        }
+        foreach (var p in slice.Track)
+        {
+            if (p is null) { Flush(); runClass = -1; continue; }
+            int c = Class(p.Lift);
+            var pt = new Coordinate(p.X, p.Y);
+            if (c != runClass && run.Count > 0)
+            {
+                var last = run[^1];
+                Flush();
+                run.Add(last); // pieces touch
+            }
+            runClass = c;
+            run.Add(pt);
+        }
+        Flush();
+
+        AddLegend(layer, ColorScale.SlopeLift);
+        layer.Legend.Add(new LegendItem(ColorScale.SlopeTerrain, $"terén nad {height} m"));
+        layer.Legend.Add(new LegendItem(ColorScale.SlopeCrest, "hrana svahu (stoupá od západu); tenké čáry: vrstevnice po 50 m"));
+        foreach (var (min, color, _) in ColorScale.SlopeTrack)
+            layer.Legend.Add(new LegendItem(color, $"ideální stopa – stoupání ≥ {min:0.#} m/s"));
+        layer.Legend.Add(new LegendItem(ColorScale.SlopeDisruptionHatch, "šrafy \\\\\\ : termika rozbíjí svahové proudění"));
+        layer.Legend.Add(new LegendItem(ColorScale.SlopeShowerHatch, "šrafy /// : přeháňky"));
+        layer.Legend.Add(new LegendItem(ColorScale.ThunderStroke, "čárkovaně: bouřky"));
+        return layer;
+    }
+
     private static void AddLegend(VectorLayer layer, ColorScale scale)
     {
         for (int l = 0; l < scale.Levels.Length; l++) layer.Legend.Add(new LegendItem(scale.Colors[l], scale.Labels[l]));

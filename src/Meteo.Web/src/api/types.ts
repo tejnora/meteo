@@ -70,6 +70,8 @@ export interface LayerData {
   subtitle: string | null;
   opacity: number;
   symbolSpacing: number; // m
+  /** [west, south, east, north] of a layer covering only a small area (the ridge forecast) – the map zooms there. */
+  bbox?: [number, number, number, number];
   legend: LegendItem[];
   features: MeteoFeatures;
 }

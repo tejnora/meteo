@@ -24,6 +24,7 @@ public sealed record AdminStatusDto(
     string TimeZone,
     AerodromeImportState Aerodromes,
     AirspaceState Airspaces,
+    Meteo.Api.Turnpoints.TurnpointState Turnpoints,
     string Version);
 
 public sealed record UpdateRecordDto(DateTime StartUtc, DateTime EndUtc, double DurationSeconds, bool Ok, string? Error, string Trigger, string? Models)
@@ -49,7 +50,7 @@ public sealed record GetAdminStatusQuery : IQuery<AdminStatusDto>;
 
 // ---- handlers ----------------------------------------------------------------------------------------------
 
-internal sealed class AdminHandlers(AdminStore store, ForecastHost host, AerodromeImporter aerodromes, AirspaceService airspaces, IConfiguration config) :
+internal sealed class AdminHandlers(AdminStore store, ForecastHost host, AerodromeImporter aerodromes, AirspaceService airspaces, Meteo.Api.Turnpoints.TurnpointService turnpoints, IConfiguration config) :
     ICommandHandler<LoginCommand, StoredUser?>,
     ICommandHandler<CreateUserCommand, UserDto>,
     ICommandHandler<UpdateUserCommand, StoredUser>,
@@ -102,6 +103,7 @@ internal sealed class AdminHandlers(AdminStore store, ForecastHost host, Aerodro
             tz.Id,
             aerodromes.State,
             airspaces.State,
+            turnpoints.State,
             AppInfo.Version));
     }
 }

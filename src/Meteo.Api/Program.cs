@@ -30,6 +30,7 @@ builder.Services.AddAdmin();
 builder.Services.AddSingleton<AerodromeImporter>();
 builder.Services.AddHostedService<AerodromeImportWorker>();
 builder.Services.AddSingleton<AirspaceService>();
+builder.Services.AddSingleton<Meteo.Api.Turnpoints.TurnpointService>();
 builder.Services.AddSingleton<ForecastHost>();
 builder.Services.AddHostedService<ForecastUpdateWorker>();
 builder.Services.AddCqrs(typeof(Program).Assembly);
@@ -101,6 +102,16 @@ api.MapGet("/aerodromes", async (IDispatcher d, AerodromeImporter importer, Http
 api.MapGet("/airspaces", async (IDispatcher d, HttpContext http, CancellationToken ct) =>
 {
     var (json, etag) = await d.QueryAsync(new GetAirspacesQuery(), ct);
+    http.Response.Headers.CacheControl = "no-cache";
+    http.Response.Headers.ETag = etag;
+    if (http.Request.Headers.IfNoneMatch == etag) return Results.StatusCode(StatusCodes.Status304NotModified);
+    return Results.Bytes(json, "application/geo+json");
+});
+
+// turn points for flight preparation (entered in the administration)
+api.MapGet("/turnpoints", async (IDispatcher d, HttpContext http, CancellationToken ct) =>
+{
+    var (json, etag) = await d.QueryAsync(new Meteo.Api.Turnpoints.GetTurnpointsQuery(), ct);
     http.Response.Headers.CacheControl = "no-cache";
     http.Response.Headers.ETag = etag;
     if (http.Request.Headers.IfNoneMatch == etag) return Results.StatusCode(StatusCodes.Status304NotModified);

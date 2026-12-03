@@ -23,6 +23,8 @@ public sealed class ForecastService : IDisposable
     private readonly Lazy<VectorLayer> _borders = new(GeoResources.Borders);
     private readonly Lazy<Physics.ThermalModel> _thermal;
     private readonly ConcurrentDictionary<DateTime, Physics.ThermalFields> _thermalCache = new();
+    private readonly Lazy<Physics.SlopeModel?> _slope = new(() => SlopeTerrain.Default is { } t ? new Physics.SlopeModel(t) : null);
+    private readonly ConcurrentDictionary<DateTime, Lazy<Physics.SlopeModel.SlopeHour?>> _slopeCache = new();
 
     /// <param name="store">Where processed forecasts are kept; default: files in <see cref="ForecastOptions.CacheDirectory"/>.</param>
     public ForecastService(ForecastOptions? options = null, IForecastStore? store = null)
@@ -61,7 +63,12 @@ public sealed class ForecastService : IDisposable
         Current = run;
         _cache.Clear();
         _thermalCache.Clear();
+        _slopeCache.Clear();
+        HasSlope = run.Hours.Any(SlopeSite.HasData);
     }
+
+    /// <summary>The forecast contains the ridge forecast (ICON-D2 hours with the slope window).</summary>
+    public bool HasSlope { get; private set; }
 
     /// <summary>Local dates with at least one forecast hour.</summary>
     public IReadOnlyList<DateOnly> AvailableDays =>
@@ -84,10 +91,16 @@ public sealed class ForecastService : IDisposable
             new LayerKind(LayerType.ThermalStrength), new LayerKind(LayerType.ThermalCeiling), new LayerKind(LayerType.ThermalEnd),
             new LayerKind(LayerType.Overdevelopment), new LayerKind(LayerType.Spreading),
             new LayerKind(LayerType.Lee), new LayerKind(LayerType.Convergence),
+        }
+        // the ridge forecast right after the thermals
+        .Concat(HasSlope && _slope.Value != null ? SlopeSite.Heights.Select(LayerKind.Slope) : [])
+        .Concat(new[]
+        {
             new LayerKind(LayerType.SolarRadiation), new LayerKind(LayerType.SolarDaily),
             LayerKind.CloudLow, LayerKind.CloudMid, LayerKind.CloudHigh, LayerKind.Showers, LayerKind.PrecipPast, LayerKind.SoilMoisture, LayerKind.Temperature2m, LayerKind.Wind(0),
-        }
-        .Concat((Current?.WindHeights ?? Options.WindHeights).Select(LayerKind.Wind)).ToList();
+        })
+        .Concat((Current?.WindHeights ?? Options.WindHeights).Select(LayerKind.Wind))
+        .ToList();
 
     public VectorLayer? GetLayer(LayerKind kind, DateOnly day, int localHour)
     {
@@ -115,6 +128,12 @@ public sealed class ForecastService : IDisposable
             var local = ToLocal(hour.ValidUtc);
             var subtitle = $"{local:dddd d. M. yyyy HH:mm} · {hour.Model} běh {hour.RunUtc:dd.MM. HH} UTC";
             if ((hour.ValidUtc - hour.RunUtc).TotalHours > IconModel.IconEu.MaxHourlyLead) subtitle += " · krok 3 h (srážky a záření = průměr 3 h)";
+            if (kind.Type == LayerType.Slope)
+            {
+                var sh = GetSlope(hour);
+                return _layers.BuildSlope(sh, sh?.Slice(kind.Height), _slope.Value!, kind.Height,
+                    subtitle + (sh is null ? "" : $" · vítr u hřebene {WindText(sh.URef, sh.VRef)}, N² {sh.N2 * 1e4:0.0}·10⁻⁴ s⁻²"));
+            }
             if (kind.Type == LayerType.FlightPlan)
                 return _layers.BuildFlightPlan(GetThermal(hour), _thermal.Value.Surface.Elevation, subtitle + " · 1 km");
             if (kind.IsThermal) return _layers.BuildThermal(kind, GetThermal(hour), subtitle + " · 1 km");
@@ -134,10 +153,55 @@ public sealed class ForecastService : IDisposable
         return f;
     }
 
+    /// <summary>Ridge forecast of an hour (null for ICON-EU hours or without terrain); cached for recent hours.</summary>
+    public Physics.SlopeModel.SlopeHour? GetSlope(ForecastHour hour)
+    {
+        if (_slope.Value is not { } model || !SlopeSite.HasData(hour)) return null;
+        var lazy = _slopeCache.GetOrAdd(hour.ValidUtc, _ => new Lazy<Physics.SlopeModel.SlopeHour?>(() =>
+            model.Compute(hour, GetThermal(hour), SurfaceData.Default, Current?.DetailWindow)));
+        if (_slopeCache.Count > 16)
+            foreach (var old in _slopeCache.Keys.OrderBy(k => Math.Abs((k - hour.ValidUtc).TotalHours)).Skip(8).ToList())
+                _slopeCache.TryRemove(old, out _);
+        return lazy.Value;
+    }
+
+    private static string WindText(double u, double v)
+    {
+        var a = new WindArrow(0, 0, u, v);
+        return $"{a.SpeedKmh:0} km/h z {Math.Round(a.FromDirection / 10) * 10 % 360:000}°";
+    }
+
+    private string? DescribeSlope(LayerKind kind, DateOnly day, int localHour, double x, double y)
+    {
+        if (_slope.Value is not { } model || GetHour(day, localHour) is not { } hour) return null;
+        var t = model.Terrain;
+        int k = t.IndexOf(x, y);
+        if (k < 0) return null;
+        string terrain = $"terén {t.Elevation[k]:0} m";
+        if (GetSlope(hour) is not { } sh) return $"svah jen z ICON-D2 · {terrain}";
+        var slice = sh.Slice(kind.Height);
+        if (!float.IsFinite(slice.Lift[k])) return $"pod terénem · {terrain}";
+        float w = slice.Lift[k];
+        var parts = new List<string>
+        {
+            w >= 0.3f ? $"stoupání {w:0.0} m/s" : w <= -0.3f ? $"klesání {-w:0.0} m/s" : "bez stoupání",
+            WindText(slice.U[k], slice.V[k]),
+        };
+        if (slice.Disruption[k] >= 0.5f) parts.Add("termika rozbíjí svah");
+        else if (slice.Disruption[k] >= 0.2f) parts.Add("svah + termika");
+        else if (w >= 0.3f) parts.Add("laminární svah");
+        if (float.IsFinite(sh.WStar[k]) && sh.WStar[k] >= 0.5f) parts.Add($"W* {sh.WStar[k]:0.0} m/s");
+        if (sh.Anabatic[k] >= 0.3f) parts.Add($"svahový vánek od slunce {sh.Anabatic[k]:0.0} m/s");
+        if (sh.Shower is { } r && r[k] >= 0.1f) parts.Add(sh.Thunder is { } th && th[k] >= 0.5f ? "BOUŘKA" : $"přeháňky {r[k]:0.0} mm/h");
+        parts.Add(terrain);
+        return string.Join(" · ", parts);
+    }
+
     /// <summary>Human readable value of a layer at a map point (UTM metres), e.g. "BKN 70 %" or "25 km/h z 270°".</summary>
     public string? DescribePoint(LayerKind kind, DateOnly day, int localHour, double x, double y)
     {
         if (kind.IsThermal) return DescribeThermal(kind, day, localHour, x, y);
+        if (kind.Type == LayerType.Slope) return DescribeSlope(kind, day, localHour, x, y);
         var hour = GetHour(day, localHour);
         var g = Options.Grid;
         int i = (int)Math.Floor((x - g.X0) / g.CellSize), j = (int)Math.Floor((y - g.Y0) / g.CellSize);

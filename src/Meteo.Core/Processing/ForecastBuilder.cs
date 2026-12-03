@@ -22,6 +22,7 @@ public sealed class ForecastBuilder
     private readonly ConcurrentDictionary<(string Model, DateTime Run, string Var, int Lead), (float[] Coarse, float[]? Detail)> _accumulated = new();
     private readonly Lock _windowLock = new();
     private LatLonWindow? _detailWindow;
+    private LatLonWindow? _slopeWindow;
     private readonly ConcurrentDictionary<(string Model, DateTime Run), Task<LatLonGrid>> _soilType = new();
     private PrecipHistory? _history;
 
@@ -90,7 +91,7 @@ public sealed class ForecastBuilder
 
         Report(progress, $"Hladiny pro vítr: ICON-D2 {vD2?.NeededLevels.Count ?? 0}, ICON-EU {vEu?.NeededLevels.Count ?? 0}", 0, 1);
         // 12 instantaneous single-level fields + 4 time-averaged/accumulated ones + soil water layers + u,v per level
-        int FilesPerHour(VerticalInfo v) => 16 + Physics.SoilMoisture.LayerTopsCm.Length + 2 * v.NeededLevels.Count;
+        int FilesPerHour(VerticalInfo v) => 16 + Physics.SoilMoisture.LayerTopsCm.Length + 2 * v.NeededLevels.Count + v.SlopeFiles;
         int total = plan.Sum(p => p.Model == d2 ? FilesPerHour(vD2!) + (gap != null ? FilesPerHour(vEu!) : 0) : FilesPerHour(vEu!));
         // the first hour of each continuous block also needs the previous step of the 4 averaged fields
         int blocks = plan.Where((p, k) => k == 0 || plan[k - 1].Model != p.Model || plan[k - 1].Lead != p.Model.PreviousLead(p.Lead)).Count();
@@ -200,6 +201,18 @@ public sealed class ForecastBuilder
         public required Dictionary<int, float[]> Hhl { get; init; } // half level -> height AMSL on our grid
         public required List<int> NeededLevels { get; init; }    // full model levels to download
         public float[]? DetailGround { get; init; }              // model terrain in full resolution (ICON-D2, detail window)
+        public Dictionary<int, float[]>? SlopeHhl { get; init; } // half level -> height AMSL in full resolution on the slope window
+        public List<int> SlopeLevels { get; init; } = new();     // full levels kept on the slope window, from the ground upwards
+        public HashSet<int> SlopeTLevels { get; init; } = new(); // of these, the levels with temperature
+        /// <summary>Model-level files downloaded per hour only for the slope window.</summary>
+        public int SlopeFiles => 2 * SlopeLevels.Count(l => !NeededLevels.Contains(l)) + SlopeTLevels.Count;
+        public float[] SlopeFullHeight(int level)
+        {
+            var a = SlopeHhl![level]; var b = SlopeHhl[level + 1];
+            var r = new float[a.Length];
+            for (int i = 0; i < r.Length; i++) r[i] = 0.5f * (a[i] + b[i]);
+            return r;
+        }
         public float[] FullHeight(int level) // full level k lies between half levels k and k+1
         {
             var a = Hhl[level]; var b = Hhl[level + 1];
@@ -215,20 +228,30 @@ public sealed class ForecastBuilder
         int maxH = _opt.WindHeights.Count > 0 ? _opt.WindHeights.Max() : 0;
         string key = $"{model.Directory}_hhl_{_opt.Grid.CellSize:0}m_{maxH}";
         bool wantDetail = _opt.KeepDetail && model.Directory == "icon-d2";
+        bool wantSlope = _opt.SlopeForecast && model.Directory == "icon-d2";
         var cached = _store.LoadStatic(key);
         // the time of saving is stored with the fields ("meta" = [surface level, days since 2000-01-01]), so it works for
         // any store - a file date exists only in the file store
         bool fresh = cached != null && cached.TryGetValue("meta", out var meta) && meta.Length >= 2
                      && _utcNow() - Epoch.AddDays(meta[1]) < StaticMaxAge
-                     && (!wantDetail || cached.ContainsKey("hrground"));
+                     && (!wantDetail || cached.ContainsKey("hrground"))
+                     && (!wantSlope || cached.ContainsKey("slwin"));
         Dictionary<int, float[]> hhl;
         int surface;
         float[]? detailGround = null;
+        Dictionary<int, float[]>? slopeHhl = wantSlope ? new() : null;
         if (fresh)
         {
             surface = (int)cached!["meta"][0];
             hhl = cached.Where(kv => kv.Key.StartsWith("hhl")).ToDictionary(kv => int.Parse(kv.Key[3..]), kv => kv.Value);
             detailGround = cached.GetValueOrDefault("hrground");
+            if (wantSlope)
+            {
+                slopeHhl = cached.Where(kv => kv.Key.StartsWith("slz")).ToDictionary(kv => int.Parse(kv.Key[3..]), kv => kv.Value);
+                var p = cached["slwin"];
+                double D(int q) => (double)p[2 * q] + p[2 * q + 1];
+                lock (_windowLock) _slopeWindow ??= new LatLonWindow(D(0), D(1), D(2), D(3), (int)Math.Round(D(4)), (int)Math.Round(D(5)));
+            }
         }
         else
         {
@@ -249,6 +272,7 @@ public sealed class ForecastBuilder
                 var src = LatLonGrid.FromGrib(f);
                 hhl[k] = _resampler.Resample(src);
                 if (k == surface && wantDetail && WindowFor(src) is { } win) detailGround = win.Cut(src);
+                if (slopeHhl != null && SlopeWindowFor(src) is { } sw) slopeHhl[k] = sw.Cut(src);
                 if (k < surface)
                 {
                     var full = new VerticalInfo { SurfaceHalfLevel = surface, Hhl = hhl, NeededLevels = new() }.FullHeight(k);
@@ -258,6 +282,13 @@ public sealed class ForecastBuilder
             var save = hhl.ToDictionary(kv => "hhl" + kv.Key, kv => kv.Value);
             save["meta"] = new float[] { surface, (float)(_utcNow() - Epoch).TotalDays };
             if (detailGround != null) save["hrground"] = detailGround;
+            if (slopeHhl is { Count: > 0 } && _slopeWindow is { } sw0)
+            {
+                foreach (var (k, v) in slopeHhl) save["slz" + k] = v;
+                // doubles as float pairs (hi + lo): the window must match the model grid exactly for LatLonWindow.Cut
+                save["slwin"] = new[] { sw0.Lon0, sw0.Lat0, sw0.DLon, sw0.DLat, sw0.Ni, sw0.Nj }
+                    .SelectMany(d => { float hi = (float)d; return new[] { hi, (float)(d - hi) }; }).ToArray();
+            }
             _store.SaveStatic(key, save);
         }
 
@@ -309,7 +340,32 @@ public sealed class ForecastBuilder
                 }
             }
         }
-        return new VerticalInfo { SurfaceHalfLevel = surface, Hhl = hhl, NeededLevels = needed.ToList(), DetailGround = detailGround };
+        // slope window: every full level from the ground up to the first one above SlopeSite.TopAmsl everywhere;
+        // temperature (stability) on every second of them
+        var slopeLevels = new List<int>();
+        var slopeT = new HashSet<int>();
+        if (slopeHhl is { Count: > 0 } && slopeHhl.ContainsKey(surface))
+        {
+            var probe = new VerticalInfo { SurfaceHalfLevel = surface, Hhl = hhl, NeededLevels = new(), SlopeHhl = slopeHhl };
+            for (int k = surface - 1; k >= topHalf && slopeHhl.ContainsKey(k); k--)
+            {
+                slopeLevels.Add(k);
+                if (probe.SlopeFullHeight(k).Where(float.IsFinite).DefaultIfEmpty(float.MaxValue).Min() > SlopeSite.TopAmsl) break;
+            }
+            for (int q = 0; q < slopeLevels.Count; q += 2) slopeT.Add(slopeLevels[q]);
+            slopeT.Add(slopeLevels[^1]);
+        }
+        return new VerticalInfo
+        {
+            SurfaceHalfLevel = surface, Hhl = hhl, NeededLevels = needed.ToList(), DetailGround = detailGround,
+            SlopeHhl = slopeLevels.Count > 0 ? slopeHhl : null, SlopeLevels = slopeLevels, SlopeTLevels = slopeT,
+        };
+    }
+
+    /// <summary>The window of the ridge forecast on the ICON-D2 grid, fixed by the first ICON-D2 field seen.</summary>
+    private LatLonWindow? SlopeWindowFor(LatLonGrid src)
+    {
+        lock (_windowLock) return _slopeWindow ??= LatLonWindow.ForBox(src, SlopeSite.West, SlopeSite.East, SlopeSite.South, SlopeSite.North);
     }
 
     /// <summary>The detail window (forecast area on the ICON-D2 grid), fixed by the first ICON-D2 field seen.</summary>
@@ -465,6 +521,10 @@ public sealed class ForecastBuilder
         tasks.Add(soilTask);
 
         var ml = new ConcurrentDictionary<(string, int), float[]>();
+        // the slope window keeps its levels in full resolution (cut out of the same downloads where possible)
+        var slopeWin = vi.SlopeHhl != null ? _slopeWindow : null;
+        var slope = new ConcurrentDictionary<(string, int), float[]>();
+        var slopeLevels = slopeWin is null ? new HashSet<int>() : vi.SlopeLevels.ToHashSet();
         foreach (var level in vi.NeededLevels)
             foreach (var comp in new[] { "u", "v" })
             {
@@ -472,10 +532,24 @@ public sealed class ForecastBuilder
                 tasks.Add(Task.Run(async () =>
                 {
                     var f = await _client.GetFieldAsync(m.ModelLevelUrl(run, lead, lv, cp), ct);
-                    ml[(cp, lv)] = _resampler.Resample(LatLonGrid.FromGrib(f));
+                    var g = LatLonGrid.FromGrib(f);
+                    ml[(cp, lv)] = _resampler.Resample(g);
+                    if (slopeLevels.Contains(lv)) slope[(cp, lv)] = slopeWin!.Cut(g);
                     tick();
                 }, ct));
             }
+        if (slopeWin != null)
+        {
+            var extra = vi.SlopeLevels.Where(l => !vi.NeededLevels.Contains(l)).SelectMany(l => new[] { ("u", l), ("v", l) })
+                .Concat(vi.SlopeTLevels.Select(l => ("t", l)));
+            foreach (var (cp, lv) in extra)
+                tasks.Add(Task.Run(async () =>
+                {
+                    var f = await _client.GetFieldAsync(m.ModelLevelUrl(run, lead, lv, cp), ct);
+                    slope[(cp, lv)] = slopeWin.Cut(LatLonGrid.FromGrib(f));
+                    tick();
+                }, ct));
+        }
 
         await Task.WhenAll(tasks);
 
@@ -531,6 +605,20 @@ public sealed class ForecastBuilder
                 vi.Hhl[vi.SurfaceHalfLevel]);
             fields[FieldNames.WindU(h)] = u;
             fields[FieldNames.WindV(h)] = v;
+        }
+
+        // ridge forecast: model levels on the slope window (true east/north wind, as published on the lat/lon grid)
+        if (slopeWin != null)
+        {
+            fields[SlopeSite.WindowField] = SlopeSite.Encode(slopeWin);
+            for (int q = 0; q < vi.SlopeLevels.Count; q++)
+            {
+                int lv = vi.SlopeLevels[q];
+                fields[SlopeSite.Z(q)] = vi.SlopeFullHeight(lv);
+                fields[SlopeSite.U(q)] = slope[("u", lv)];
+                fields[SlopeSite.V(q)] = slope[("v", lv)];
+                if (slope.TryGetValue(("t", lv), out var t)) fields[SlopeSite.T(q)] = t;
+            }
         }
 
         return new ForecastHour { ValidUtc = valid, Model = m.Name, RunUtc = run, Fields = new Dictionary<string, float[]>(fields) };

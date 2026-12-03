@@ -38,6 +38,18 @@ public sealed record LatLonWindow(double Lon0, double Lat0, double DLon, double 
         return new LatLonWindow(source.Lon0 + i0 * source.DLon, source.Lat0 + j0 * source.DLat, source.DLon, source.DLat, i1 - i0 + 1, j1 - j0 + 1);
     }
 
+    /// <summary>The window of <paramref name="source"/> covering a lon/lat box (clipped to the source); null when outside.</summary>
+    public static LatLonWindow? ForBox(LatLonGrid source, double west, double east, double south, double north)
+    {
+        int i0 = Math.Max(0, (int)Math.Floor((west - source.Lon0) / source.DLon));
+        int i1 = Math.Min(source.Ni - 1, (int)Math.Ceiling((east - source.Lon0) / source.DLon));
+        double ja = (south - source.Lat0) / source.DLat, jb = (north - source.Lat0) / source.DLat;
+        int j0 = Math.Max(0, (int)Math.Floor(Math.Min(ja, jb)));
+        int j1 = Math.Min(source.Nj - 1, (int)Math.Ceiling(Math.Max(ja, jb)));
+        if (i1 <= i0 || j1 <= j0) return null;
+        return new LatLonWindow(source.Lon0 + i0 * source.DLon, source.Lat0 + j0 * source.DLat, source.DLon, source.DLat, i1 - i0 + 1, j1 - j0 + 1);
+    }
+
     /// <summary>The values of the window from a source field on the same model grid.</summary>
     public float[] Cut(LatLonGrid source)
     {

@@ -16,6 +16,8 @@ public class LayerCatalogTests
     [InlineData("FlightPlan", LayerType.FlightPlan, 0)]
     [InlineData("Wind-1500", LayerType.Wind, 1500)]
     [InlineData("Wind-0", LayerType.Wind, 0)]
+    [InlineData("Slope-450", LayerType.Slope, 450)]
+    [InlineData("Slope-800", LayerType.Slope, 800)]
     public void ParsesIds(string id, LayerType type, int height)
     {
         Assert.True(LayerCatalog.TryParse(id, out var k));
@@ -31,6 +33,9 @@ public class LayerCatalogTests
     [InlineData("FlightPlan-3")]
     [InlineData("Wind-abc")]
     [InlineData("flightplan")]
+    [InlineData("Slope")]
+    [InlineData("Slope-455")]
+    [InlineData("Slope-xyz")]
     public void RejectsInvalidIds(string? id) => Assert.False(LayerCatalog.TryParse(id, out _));
 }
 

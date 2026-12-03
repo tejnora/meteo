@@ -8,7 +8,7 @@ import AddIcon from '@mui/icons-material/Add';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
 import {
-  useDeleteAirspaces, useSaveAirspaceHeight, useUploadAirspaces,
+  useDeleteAirspaces, useDeleteTurnpoints, useSaveAirspaceHeight, useUploadAirspaces, useUploadTurnpoints,
   useImportAerodromes, useSaveSchedule, useStartUpdate, type AdminStatus, type UpdateRecord } from './adminApi';
 import { formatDateTime, formatDuration, formatRelative } from './format';
 
@@ -323,6 +323,60 @@ export function AirspacesCard({ status }: { status: AdminStatus }) {
             Některé řádky se nepodařilo přečíst:
             <Box component="ul" sx={{ m: 0, pl: 2 }}>
               {a.warnings.map((w) => <li key={w}>{w}</li>)}
+            </Box>
+          </Alert>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Turn points of the ridge forecast from a SeeYou .cup file: just the file (choose, remove). */
+export function TurnpointsCard({ status }: { status: AdminStatus }) {
+  const upload = useUploadTurnpoints();
+  const del = useDeleteTurnpoints();
+  const t = status.turnpoints;
+  const error = upload.error ?? del.error;
+
+  return (
+    <Card>
+      <CardHeader
+        title="Otočné body pro svah"
+        subheader="Soubor SeeYou .cup; body se kreslí na mapě svahu."
+        action={
+          <Button component="label" variant="outlined" startIcon={<UploadFileIcon />} disabled={upload.isPending}>
+            Zvolit soubor
+            <input
+              hidden
+              type="file"
+              accept=".cup"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) upload.mutate(f);
+                e.target.value = ''; // the same file again → a new upload
+              }}
+            />
+          </Button>
+        }
+      />
+      <CardContent sx={{ pt: 0 }}>
+        {upload.isPending && <LinearProgress sx={{ mb: 2 }} />}
+        {error && <Alert severity="error" sx={{ mb: 2 }}>{error.message}</Alert>}
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <Typography variant="body1" sx={{ flex: 1 }}>
+            {t.fileName ? `${t.fileName} – ${t.points.length} bodů` : 'Žádný soubor'}
+          </Typography>
+          {t.fileName && (
+            <Button color="error" startIcon={<DeleteOutlineIcon />} disabled={del.isPending} onClick={() => del.mutate()}>
+              Odstranit
+            </Button>
+          )}
+        </Stack>
+        {t.warnings.length > 0 && (
+          <Alert severity="warning" sx={{ mt: 2 }}>
+            Některé řádky se nepodařilo přečíst:
+            <Box component="ul" sx={{ m: 0, pl: 2 }}>
+              {t.warnings.map((w) => <li key={w}>{w}</li>)}
             </Box>
           </Alert>
         )}
