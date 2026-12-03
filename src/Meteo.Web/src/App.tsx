@@ -9,9 +9,10 @@ import { describeAirspaces, pragueToUtc, withState, type AirspaceProps } from '.
 import { useAirspaceUse } from './api/aup';
 import { useSelection } from './useSelection';
 import { useCollapsedGroups } from './useCollapsedGroups';
+import { useLegendOpen } from './useLegendOpen';
 import { useLayerTree } from './useLayerTree';
 import SidePanel, { type DisplayOptions } from './components/SidePanel';
-import { HourArrows, Legend, PointerInfo, TitleBox } from './components/MapOverlays';
+import { HourArrows, Legend, LegendButton, PointerInfo, TitleBox } from './components/MapOverlays';
 import StatusBar from './components/StatusBar';
 
 // MapLibre is the biggest part of the bundle – load it as its own chunk, in parallel with the UI
@@ -27,6 +28,7 @@ export default function App() {
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('md'));
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const legend = useLegendOpen(wide);
   const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true, showAerodromes: true, showAirspaces: true });
 
   const forecast = useForecast();
@@ -172,8 +174,9 @@ export default function App() {
           </Suspense>
           {(layer.isFetching || baseMap.isLoading) && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0 }} />}
           <TitleBox layer={layerData} />
-          {/* on a phone the legend would cover too much of the map – instead there are the hour arrows */}
-          {wide && <Legend layer={layerData} />}
+          {/* the legend is toggled by the "i" button (remembered in a cookie; closed on a phone by default) */}
+          {legend.open && <Legend layer={layerData} />}
+          {(layerData?.legend.length ?? 0) > 0 && <LegendButton open={legend.open} onToggle={legend.toggle} />}
           {!wide && day && !layerInfo?.daily && day.hours.length > 1 && (
             <HourArrows
               canBack={selection.hourIndex > 0}

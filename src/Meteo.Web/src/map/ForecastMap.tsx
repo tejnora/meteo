@@ -229,7 +229,8 @@ export default function ForecastMap({
       dragRotate: false,
       pitchWithRotate: false,
       renderWorldCopies: false,
-      attributionControl: { compact: true, customAttribution: 'Data: Deutscher Wetterdienst (ICON) · Letiště: AIP ČR, ŘLP ČR · Reliéf: Copernicus GLO-90 DEM · Hranice: Natural Earth' },
+      // the data sources are listed at the bottom of the side panel; the "i" button of the map toggles the legend (App)
+      attributionControl: false,
     });
     map.touchZoomRotate.disableRotation();
     map.keyboard.disable(); // ←/→ change the hour (App), the map must not pan with them

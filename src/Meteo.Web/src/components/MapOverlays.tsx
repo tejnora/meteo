@@ -1,6 +1,7 @@
 import { Box, IconButton, Paper, Typography } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import type { LayerData } from '../api/types';
 import { cssColor } from '../map/colors';
 
@@ -34,7 +35,11 @@ export function Legend({ layer }: { layer: LayerData | null }) {
   const items = layer?.legend ?? [];
   if (items.length === 0) return null;
   return (
-    <Paper elevation={2} sx={{ ...overlay, right: 12, bottom: 36, maxWidth: 340, maxHeight: '60%', overflowY: 'auto' }}>
+    <Paper
+      elevation={2}
+      // on a phone only the lower half, so that it does not cover the hour arrows in the middle of the edges
+      sx={{ ...overlay, right: 12, bottom: 48, maxWidth: 340, maxHeight: { xs: 'calc(50% - 90px)', md: '60%' }, overflowY: 'auto' }}
+    >
       {items.map((l, i) => (
         <Box key={i} sx={{ display: 'flex', alignItems: 'center', gap: 0.75, my: 0.25 }}>
           <Box
@@ -49,6 +54,28 @@ export function Legend({ layer }: { layer: LayerData | null }) {
         </Box>
       ))}
     </Paper>
+  );
+}
+
+/** The "i" button in the bottom right corner of the map that shows or hides the legend. */
+export function LegendButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <IconButton
+      size="small"
+      aria-label={open ? 'Skrýt legendu' : 'Zobrazit legendu'}
+      aria-pressed={open}
+      title={open ? 'Skrýt legendu' : 'Zobrazit legendu'}
+      onClick={onToggle}
+      sx={{
+        position: 'absolute', right: 12, bottom: 10, width: 30, height: 30,
+        bgcolor: open ? 'primary.main' : 'rgba(255,255,255,0.9)',
+        color: open ? 'primary.contrastText' : 'rgba(0,0,0,0.75)',
+        boxShadow: 2,
+        '&:hover': { bgcolor: open ? 'primary.dark' : '#fff' },
+      }}
+    >
+      <InfoOutlinedIcon fontSize="small" />
+    </IconButton>
   );
 }
 
