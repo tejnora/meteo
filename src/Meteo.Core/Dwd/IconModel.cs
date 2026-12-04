@@ -2,7 +2,11 @@ using System.Globalization;
 
 namespace Meteo.Core.Dwd;
 
-/// <summary>URL conventions of a DWD ICON open-data product (regular lat/lon files).</summary>
+/// <summary>
+/// URL conventions of a DWD ICON product. DWD open data (weather/nwp/v1, since December 2026) has only the native
+/// triangular grid, plain GRIB2: {BaseUrl}/v1/m/{model}/p/{VAR}[/lvt1/{type}/lv1/{level}]/r/{run}/s/PT{hhh}H00M.grib2.
+/// The archive (<see cref="ArchiveRoot"/>) keeps the former regular lat/lon files (bz2).
+/// </summary>
 public sealed class IconModel
 {
     public required string Name { get; init; }
@@ -46,6 +50,15 @@ public sealed class IconModel
         TimeInvariantStepToken = TimeInvariantStepToken, SurfaceHalfLevel = SurfaceHalfLevel, ArchiveRoot = root.TrimEnd('/'),
     };
 
+    /// <summary>Native-grid files of DWD open data (weather/nwp/v1); false for the regular lat/lon archive.</summary>
+    public bool Native => ArchiveRoot is null;
+
+    /// <summary>Step of the regular lat/lon grid the native fields are mapped to (the former DWD regular grid).</summary>
+    public double RegularStep => Directory == "icon-d2" ? 0.02 : 0.0625;
+
+    /// <summary>A point farther than this from every model cell lies outside the model domain (km).</summary>
+    public double MaxCellDistanceKm => Directory == "icon-d2" ? 2.5 : 7.5;
+
     /// <summary>Variable with the base of (shallow) convective clouds: D2 "hbas_sc", EU "hbas_con".</summary>
     public string CloudBaseVariable => Directory == "icon-d2" ? "hbas_sc" : "hbas_con";
 
@@ -64,6 +77,30 @@ public sealed class IconModel
     };
 
     private string V(string variable) => UpperCaseVariables ? variable.ToUpperInvariant() : variable.ToLowerInvariant();
+
+    // ---- native grid (DWD open data, weather/nwp/v1) ----
+    private string NativeVar(string variable) => $"{BaseUrl}/v1/m/{Directory}/p/{variable.ToUpperInvariant()}";
+    private static string NativeRun(DateTime runUtc) => $"r/{runUtc.ToString("yyyy-MM-dd'T'HH", CultureInfo.InvariantCulture)}%3A00";
+    private static string NativeStep(int lead) => $"s/PT{lead:000}H00M.grib2";
+    private string NativeLevel(string variable, int levelType, string level) => $"{NativeVar(variable)}/lvt1/{levelType}/lv1/{level}";
+    private static string SoilDepth(int depthCm) => depthCm == 0 ? "0.0" : (depthCm / 100.0).ToString("0.0#", CultureInfo.InvariantCulture);
+
+    /// <summary>Cell latitude / longitude of the native grid (time-invariant "clat" / "clon").</summary>
+    public string CellCoordinateUrl(DateTime runUtc, string variable) => $"{NativeVar(variable)}/{NativeRun(runUtc)}/{NativeStep(0)}";
+
+    /// <summary>Directory whose entries are the HHL half levels: "66/" (native) or file names with the level (regular).</summary>
+    public string HhlListingUrl(DateTime runUtc) => Native ? $"{NativeVar("hhl")}/lvt1/150/lv1/" : VariableDirectoryUrl(runUtc, "hhl");
+
+    private static readonly System.Text.RegularExpressions.Regex RegularHhl =
+        new(@"regular-lat-lon_time-invariant_\d{10}_(?:000_)?(\d+)_hhl", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>The half level of an entry of <see cref="HhlListingUrl"/>; null for other entries.</summary>
+    public int? HhlLevelOf(string name)
+    {
+        if (Native) return int.TryParse(name.TrimEnd('/'), NumberStyles.None, CultureInfo.InvariantCulture, out var k) ? k : null;
+        var m = RegularHhl.Match(name);
+        return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : null;
+    }
     private static string Run(DateTime runUtc) => runUtc.ToString("yyyyMMddHH", CultureInfo.InvariantCulture);
     private string Dir(DateTime runUtc, string variable) => ArchiveRoot is null
         ? $"{BaseUrl}/{Directory}/grib/{runUtc:HH}/{variable.ToLowerInvariant()}"
@@ -71,22 +108,27 @@ public sealed class IconModel
 
     public string VariableDirectoryUrl(DateTime runUtc, string variable) => Dir(runUtc, variable) + "/";
 
-    public string SingleLevelUrl(DateTime runUtc, int lead, string variable) =>
-        $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_single-level_{Run(runUtc)}_{lead:000}_{(SingleLevelToken ? "2d_" : "")}{V(variable)}.grib2.bz2";
+    public string SingleLevelUrl(DateTime runUtc, int lead, string variable) => Native
+        ? $"{NativeVar(variable)}/{NativeRun(runUtc)}/{NativeStep(lead)}"
+        : $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_single-level_{Run(runUtc)}_{lead:000}_{(SingleLevelToken ? "2d_" : "")}{V(variable)}.grib2.bz2";
 
-    public string ModelLevelUrl(DateTime runUtc, int lead, int level, string variable) =>
-        $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_model-level_{Run(runUtc)}_{lead:000}_{level}_{V(variable)}.grib2.bz2";
+    public string ModelLevelUrl(DateTime runUtc, int lead, int level, string variable) => Native
+        ? $"{NativeLevel(variable, 150, level.ToString(CultureInfo.InvariantCulture))}/{NativeRun(runUtc)}/{NativeStep(lead)}"
+        : $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_model-level_{Run(runUtc)}_{lead:000}_{level}_{V(variable)}.grib2.bz2";
 
     /// <summary>Soil layer whose top lies <paramref name="depthCm"/> cm below the surface (0, 1, 3, 9, 27, … cm).</summary>
-    public string SoilLevelUrl(DateTime runUtc, int lead, int depthCm, string variable) =>
-        $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_soil-level_{Run(runUtc)}_{lead:000}_{depthCm}_{V(variable)}.grib2.bz2";
+    public string SoilLevelUrl(DateTime runUtc, int lead, int depthCm, string variable) => Native
+        ? $"{NativeLevel(variable, 106, SoilDepth(depthCm))}/{NativeRun(runUtc)}/{NativeStep(lead)}"
+        : $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_soil-level_{Run(runUtc)}_{lead:000}_{depthCm}_{V(variable)}.grib2.bz2";
 
     /// <summary>Time-invariant surface field (e.g. soil type): ICON-D2 "…_000_0_soiltyp", ICON-EU "…_SOILTYP" without a level.</summary>
-    public string TimeInvariantSurfaceUrl(DateTime runUtc, string variable) =>
-        $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_time-invariant_{Run(runUtc)}_{(TimeInvariantStepToken ? "000_0_" : "")}{V(variable)}.grib2.bz2";
+    public string TimeInvariantSurfaceUrl(DateTime runUtc, string variable) => Native
+        ? $"{NativeVar(variable)}/{NativeRun(runUtc)}/{NativeStep(0)}"
+        : $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_time-invariant_{Run(runUtc)}_{(TimeInvariantStepToken ? "000_0_" : "")}{V(variable)}.grib2.bz2";
 
-    public string TimeInvariantUrl(DateTime runUtc, int level, string variable) =>
-        $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_time-invariant_{Run(runUtc)}_{(TimeInvariantStepToken ? "000_" : "")}{level}_{V(variable)}.grib2.bz2";
+    public string TimeInvariantUrl(DateTime runUtc, int level, string variable) => Native
+        ? $"{NativeLevel(variable, 150, level.ToString(CultureInfo.InvariantCulture))}/{NativeRun(runUtc)}/{NativeStep(0)}"
+        : $"{Dir(runUtc, variable)}/{Prefix}_regular-lat-lon_time-invariant_{Run(runUtc)}_{(TimeInvariantStepToken ? "000_" : "")}{level}_{V(variable)}.grib2.bz2";
 
     public override string ToString() => Name;
 }

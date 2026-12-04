@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 namespace Meteo.Core.Grib;
 
-/// <summary>One decoded GRIB2 field on a regular lat/lon grid (template 3.0).</summary>
+/// <summary>One decoded GRIB2 field: on a regular lat/lon grid (template 3.0) or on the native ICON grid (3.101, <see cref="Unstructured"/>).</summary>
 public sealed class Grib2Field
 {
     public required DateTime ReferenceTimeUtc { get; init; }
@@ -28,13 +28,15 @@ public sealed class Grib2Field
     public required double Di { get; init; }
     public required double Dj { get; init; }
     public required int ScanMode { get; init; }
+    /// <summary>Native (triangular) ICON grid, template 3.101: <see cref="Ni"/> cells in the order of the grid's CLAT/CLON, <see cref="Nj"/> = 1.</summary>
+    public bool Unstructured { get; init; }
 
     /// <summary>Values in row-major order as stored in the file (NaN = missing).</summary>
     public required float[] Values { get; init; }
 }
 
 /// <summary>
-/// Minimal GRIB2 decoder sufficient for DWD ICON open data: grid template 3.0 (regular lat/lon),
+/// Minimal GRIB2 decoder sufficient for DWD ICON open data: grid templates 3.0 (regular lat/lon) and 3.101 (native grid),
 /// data representation templates 5.0 (simple packing, ICON-D2) and 5.42 (CCSDS/AEC, ICON-EU), optional bitmap.
 /// </summary>
 public static class Grib2Reader
@@ -122,7 +124,7 @@ public static class Grib2Reader
                         FirstSurfaceValue = pr.SurfaceValue,
                         Ni = g.Ni, Nj = g.Nj,
                         Lat1 = g.Lat1, Lon1 = g.Lon1, Lat2 = g.Lat2, Lon2 = g.Lon2,
-                        Di = g.Di, Dj = g.Dj, ScanMode = g.ScanMode,
+                        Di = g.Di, Dj = g.Dj, ScanMode = g.ScanMode, Unstructured = g.Unstructured,
                         Values = values,
                     });
                     break;
@@ -132,7 +134,7 @@ public static class Grib2Reader
         return fields;
     }
 
-    private readonly record struct GridInfo(int Ni, int Nj, double Lat1, double Lon1, double Lat2, double Lon2, double Di, double Dj, int ScanMode);
+    private readonly record struct GridInfo(int Ni, int Nj, double Lat1, double Lon1, double Lat2, double Lon2, double Di, double Dj, int ScanMode, bool Unstructured = false);
     private readonly record struct ProductInfo(int Template, int Category, int Number, int TimeUnit, int ForecastTime, int SurfaceType, double SurfaceValue);
     private readonly record struct PackingInfo(int Template, int NumPoints, float R, int E, int D, int Bits,
         int CcsdsFlags = 0, int BlockSize = 0, int Rsi = 0);
@@ -140,7 +142,13 @@ public static class Grib2Reader
     private static GridInfo ParseGrid(ReadOnlySpan<byte> s)
     {
         int tmpl = BinaryPrimitives.ReadUInt16BigEndian(s.Slice(12, 2));
-        if (tmpl != 0) throw new NotSupportedException($"GRIB2 grid template 3.{tmpl} not supported (need regular lat/lon).");
+        if (tmpl == 101)
+        {
+            // unstructured grid: the cell positions come from separate CLAT/CLON fields
+            int points = (int)BinaryPrimitives.ReadUInt32BigEndian(s.Slice(6, 4));
+            return new GridInfo(points, 1, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, 0, true);
+        }
+        if (tmpl != 0) throw new NotSupportedException($"GRIB2 grid template 3.{tmpl} not supported (only 3.0 and 3.101).");
         int ni = (int)BinaryPrimitives.ReadUInt32BigEndian(s.Slice(30, 4));
         int nj = (int)BinaryPrimitives.ReadUInt32BigEndian(s.Slice(34, 4));
         double lat1 = SignMag32(s.Slice(46, 4)) * 1e-6;

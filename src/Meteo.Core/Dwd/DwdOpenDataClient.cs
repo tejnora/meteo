@@ -35,7 +35,7 @@ public sealed partial class DwdOpenDataClient : IDisposable
         finally { _throttle.Release(); }
     }
 
-    /// <summary>Downloads, decompresses (bz2) and decodes one GRIB2 file; returns its first field.</summary>
+    /// <summary>Downloads, decompresses (when .bz2) and decodes one GRIB2 file; returns its first field.</summary>
     public async Task<Grib2Field> GetFieldAsync(string url, CancellationToken ct)
     {
         await _throttle.WaitAsync(ct);
@@ -49,9 +49,14 @@ public sealed partial class DwdOpenDataClient : IDisposable
 
         return await Task.Run(() =>
         {
-            using var ms = new MemoryStream(compressed);
-            var raw = Bz2.Decompress(ms);
-            var fields = Grib2Reader.Read(raw);
+            // the old regular-grid files are bz2 compressed, the native-grid files (weather/nwp/v1) are plain GRIB2
+            IReadOnlyList<Grib2Field> fields;
+            if (url.EndsWith(".bz2", StringComparison.OrdinalIgnoreCase))
+            {
+                using var ms = new MemoryStream(compressed);
+                fields = Grib2Reader.Read(Bz2.Decompress(ms));
+            }
+            else fields = Grib2Reader.Read(compressed);
             if (fields.Count == 0) throw new InvalidDataException($"No GRIB2 field in {url}");
             return fields[0];
         }, ct);

@@ -23,6 +23,7 @@ public sealed class ForecastBuilder
     private readonly Lock _windowLock = new();
     private LatLonWindow? _detailWindow;
     private LatLonWindow? _slopeWindow;
+    private readonly IconGrids _grids;
     private readonly ConcurrentDictionary<(string Model, DateTime Run), Task<LatLonGrid>> _soilType = new();
     private PrecipHistory? _history;
 
@@ -36,6 +37,7 @@ public sealed class ForecastBuilder
         _client = client;
         _store = store;
         _resampler = new Resampler(options.Grid);
+        _grids = new IconGrids(client, options.Grid);
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
     }
 
@@ -83,7 +85,7 @@ public sealed class ForecastBuilder
         }
 
         // rain of the past hours (for the 24 / 48 h sums) up to the start of the newest run; the rest comes from the runs
-        _history = new PrecipHistory(_store, _client, _resampler);
+        _history = new PrecipHistory(_store, _client, _resampler, _grids);
         var historyModels = new[] { runD2 is null ? null : d2, eu }.OfType<IconModel>().ToList();
         var historyEnd = runD2 ?? runEu!.Value;
         var historyStart = plan[0].Valid.AddHours(-48);
@@ -226,7 +228,7 @@ public sealed class ForecastBuilder
     private async Task<VerticalInfo> GetVerticalAsync(IconModel model, DateTime runUtc, bool[]? mask, CancellationToken ct)
     {
         int maxH = _opt.WindHeights.Count > 0 ? _opt.WindHeights.Max() : 0;
-        string key = $"{model.Directory}_hhl_{_opt.Grid.CellSize:0}m_{maxH}";
+        string key = $"{model.Directory}_hhl_{_opt.Grid.CellSize:0}m_{maxH}{(model.Native ? "_native" : "")}";
         bool wantDetail = _opt.KeepDetail && model.Directory == "icon-d2";
         bool wantSlope = _opt.SlopeForecast && model.Directory == "icon-d2";
         var cached = _store.LoadStatic(key);
@@ -258,9 +260,8 @@ public sealed class ForecastBuilder
             surface = 0;
             if (model.ArchiveRoot is null) // the archive (object storage) has no directory index
             {
-                var names = await _client.ListAsync(model.VariableDirectoryUrl(runUtc, "hhl"), ct);
-                var rx = new Regex(@"regular-lat-lon_time-invariant_\d{10}_(?:000_)?(\d+)_hhl", RegexOptions.IgnoreCase);
-                surface = names.Select(n => rx.Match(n)).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value)).DefaultIfEmpty(0).Max();
+                var names = await _client.ListAsync(model.HhlListingUrl(runUtc), ct);
+                surface = names.Select(model.HhlLevelOf).OfType<int>().DefaultIfEmpty(0).Max();
             }
             if (surface == 0) surface = model.SurfaceHalfLevel;
 
@@ -268,8 +269,7 @@ public sealed class ForecastBuilder
             // Download from the ground upwards until the full level is above maxH everywhere.
             for (int k = surface; k >= 1; k--)
             {
-                var f = await _client.GetFieldAsync(model.TimeInvariantUrl(runUtc, k, "hhl"), ct);
-                var src = LatLonGrid.FromGrib(f);
+                var src = await _grids.GetAsync(model, runUtc, model.TimeInvariantUrl(runUtc, k, "hhl"), ct);
                 hhl[k] = _resampler.Resample(src);
                 if (k == surface && wantDetail && WindowFor(src) is { } win) detailGround = win.Cut(src);
                 if (slopeHhl != null && SlopeWindowFor(src) is { } sw) slopeHhl[k] = sw.Cut(src);
@@ -395,8 +395,7 @@ public sealed class ForecastBuilder
         static float PositiveOrNaN(float v) => v > 0 ? v : float.NaN;
         async Task Single(string variable, int ld, Action<LatLonGrid> use)
         {
-            var f = await _client.GetFieldAsync(m.SingleLevelUrl(run, ld, variable), ct);
-            use(LatLonGrid.FromGrib(f));
+            use(await _grids.GetAsync(m, run, m.SingleLevelUrl(run, ld, variable), ct));
             tick();
         }
 
@@ -433,8 +432,7 @@ public sealed class ForecastBuilder
             if (ld <= 0) return (new float[_opt.Grid.Nx * _opt.Grid.Ny], detail && _detailWindow is { } w0 ? new float[w0.Count] : null);
             var key = (m.Directory, run, variable, ld);
             if (_accumulated.TryGetValue(key, out var cached)) return cached;
-            var f = await _client.GetFieldAsync(m.SingleLevelUrl(run, ld, variable), ct);
-            var g = LatLonGrid.FromGrib(f);
+            var g = await _grids.GetAsync(m, run, m.SingleLevelUrl(run, ld, variable), ct);
             (float[] Coarse, float[]? Detail) a = (_resampler.ResampleMean(g), detail && WindowFor(g) is { } win ? win.Cut(g) : null);
             _accumulated[key] = a;
             tick();
@@ -506,10 +504,10 @@ public sealed class ForecastBuilder
         var soilTask = Task.Run(async () =>
         {
             var typeTask = _soilType.GetOrAdd((m.Directory, run), _ => Task.Run(async () =>
-                LatLonGrid.FromGrib(await _client.GetFieldAsync(m.TimeInvariantSurfaceUrl(run, "soiltyp"), ct)), ct));
+                await _grids.GetAsync(m, run, m.TimeInvariantSurfaceUrl(run, "soiltyp"), ct), ct));
             var layers = await Task.WhenAll(Physics.SoilMoisture.LayerTopsCm.Select(async depth =>
             {
-                var f = LatLonGrid.FromGrib(await _client.GetFieldAsync(m.SoilLevelUrl(run, lead, depth, "w_so"), ct));
+                var f = await _grids.GetAsync(m, run, m.SoilLevelUrl(run, lead, depth, "w_so"), ct);
                 tick();
                 return f;
             }));
@@ -531,8 +529,7 @@ public sealed class ForecastBuilder
                 int lv = level; string cp = comp;
                 tasks.Add(Task.Run(async () =>
                 {
-                    var f = await _client.GetFieldAsync(m.ModelLevelUrl(run, lead, lv, cp), ct);
-                    var g = LatLonGrid.FromGrib(f);
+                    var g = await _grids.GetAsync(m, run, m.ModelLevelUrl(run, lead, lv, cp), ct);
                     ml[(cp, lv)] = _resampler.Resample(g);
                     if (slopeLevels.Contains(lv)) slope[(cp, lv)] = slopeWin!.Cut(g);
                     tick();
@@ -545,8 +542,7 @@ public sealed class ForecastBuilder
             foreach (var (cp, lv) in extra)
                 tasks.Add(Task.Run(async () =>
                 {
-                    var f = await _client.GetFieldAsync(m.ModelLevelUrl(run, lead, lv, cp), ct);
-                    slope[(cp, lv)] = slopeWin.Cut(LatLonGrid.FromGrib(f));
+                    slope[(cp, lv)] = slopeWin.Cut(await _grids.GetAsync(m, run, m.ModelLevelUrl(run, lead, lv, cp), ct));
                     tick();
                 }, ct));
         }

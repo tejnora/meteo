@@ -81,7 +81,31 @@ public class ScheduleTests
                      "icon-eu_europe_regular-lat-lon_single-level_2026071100_012_T_2M.grib2.bz2", eu.SingleLevelUrl(run, 12, "t_2m"));
         Assert.Equal("https://data.source.coop/dynamical/dwd-icon-grib/icon-eu/regular-lat-lon/2026-07-11T00/hhl/" +
                      "icon-eu_europe_regular-lat-lon_time-invariant_2026071100_61_HHL.grib2.bz2", eu.TimeInvariantUrl(run, 61, "hhl"));
-        Assert.StartsWith("https://opendata.dwd.de/weather/nwp/icon-eu/grib/00/t_2m/", IconModel.IconEu.SingleLevelUrl(run, 12, "t_2m"));
+        Assert.Equal(43, eu.HhlLevelOf("icon-eu_europe_regular-lat-lon_time-invariant_2026071100_43_HHL.grib2.bz2"));
+        Assert.False(eu.Native);
+    }
+
+    [Fact]
+    public void OpenDataUrlsUseNativeGridLayout()
+    {
+        var d2 = IconModel.IconD2;
+        var run = new DateTime(2026, 12, 4, 3, 0, 0, DateTimeKind.Utc);
+        const string p = "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/";
+        Assert.True(d2.Native);
+        Assert.Equal(p + "WW/r/2026-12-04T03%3A00/s/PT005H00M.grib2", d2.SingleLevelUrl(run, 5, "ww"));
+        Assert.Equal(p + "HBAS_SC/r/2026-12-04T03%3A00/s/PT048H00M.grib2", d2.SingleLevelUrl(run, 48, d2.CloudBaseVariable));
+        Assert.Equal(p + "U/lvt1/150/lv1/60/r/2026-12-04T03%3A00/s/PT012H00M.grib2", d2.ModelLevelUrl(run, 12, 60, "u"));
+        Assert.Equal(p + "W_SO/lvt1/106/lv1/0.0/r/2026-12-04T03%3A00/s/PT001H00M.grib2", d2.SoilLevelUrl(run, 1, 0, "w_so"));
+        Assert.Equal(p + "W_SO/lvt1/106/lv1/0.01/r/2026-12-04T03%3A00/s/PT001H00M.grib2", d2.SoilLevelUrl(run, 1, 1, "w_so"));
+        Assert.Equal(p + "W_SO/lvt1/106/lv1/0.27/r/2026-12-04T03%3A00/s/PT001H00M.grib2", d2.SoilLevelUrl(run, 1, 27, "w_so"));
+        Assert.Equal(p + "HHL/lvt1/150/lv1/66/r/2026-12-04T03%3A00/s/PT000H00M.grib2", d2.TimeInvariantUrl(run, 66, "hhl"));
+        Assert.Equal(p + "SOILTYP/r/2026-12-04T03%3A00/s/PT000H00M.grib2", d2.TimeInvariantSurfaceUrl(run, "soiltyp"));
+        Assert.Equal(p + "CLAT/r/2026-12-04T03%3A00/s/PT000H00M.grib2", d2.CellCoordinateUrl(run, "clat"));
+        Assert.Equal(p + "HHL/lvt1/150/lv1/", d2.HhlListingUrl(run));
+        Assert.Equal(66, d2.HhlLevelOf("66/"));
+        Assert.Null(d2.HhlLevelOf("r/"));
+        Assert.Equal("https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/T_2M/r/2026-12-04T00%3A00/s/PT120H00M.grib2",
+            IconModel.IconEu.SingleLevelUrl(run.AddHours(-3), 120, "t_2m"));
     }
 
     [Fact]

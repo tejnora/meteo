@@ -22,12 +22,14 @@ internal sealed class PrecipHistory
     private readonly IForecastStore _store;
     private readonly DwdOpenDataClient _client;
     private readonly Resampler _resampler;
+    private readonly IconGrids _grids;
     private readonly Dictionary<DateTime, float[]> _hours = new();
     private readonly Dictionary<(string, DateTime), bool> _runExists = new();
     private readonly Dictionary<(string, DateTime, int), Task<float[]>> _cumulative = new();
 
-    public PrecipHistory(IForecastStore store, DwdOpenDataClient client, Resampler resampler)
+    public PrecipHistory(IForecastStore store, DwdOpenDataClient client, Resampler resampler, IconGrids grids)
     {
+        _grids = grids;
         _store = store;
         _client = client;
         _resampler = resampler;
@@ -115,8 +117,7 @@ internal sealed class PrecipHistory
 
         async Task<float[]> LoadAsync()
         {
-            var f = await _client.GetFieldAsync(m.SingleLevelUrl(run, lead, "tot_prec"), ct);
-            return _resampler.ResampleMean(LatLonGrid.FromGrib(f));
+            return _resampler.ResampleMean(await _grids.GetAsync(m, run, m.SingleLevelUrl(run, lead, "tot_prec"), ct));
         }
     }
 }
