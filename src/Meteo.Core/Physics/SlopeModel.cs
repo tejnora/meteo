@@ -34,6 +34,11 @@ public sealed class SlopeModel
     public const double AnabaticDepth = 150;
     /// <summary>Minimum height above the terrain for the ideal track (m) and its maximum distance from the crest (m).</summary>
     public const double TrackClearance = 50, TrackMaxOffset = 3000;
+    /// <summary>
+    /// Ideal track as a path: offsets tried every 50 m, at most 100 m sideways between sections 250 m apart (~22°),
+    /// costs (m/s of lift) per 100 m of shift, per km away from the crest and for a break in the track.
+    /// </summary>
+    public const double TrackOffsetStep = 50, TrackMaxShift = 100, TrackShiftCost = 0.05, TrackCrestCost = 0.05, TrackRestartCost = 2;
     /// <summary>Weakest lift that still carries a glider (m/s).</summary>
     public const double TrackMinLift = 0.5;
     /// <summary>Terrain-following levels of the linear solution (m above ground).</summary>
@@ -474,38 +479,70 @@ public sealed class SlopeModel
             return new SlopeSlice(z, lift, u, v, dis, Track(z, lift));
         }
 
-        /// <summary>Best lift in each cross-section at height z (with clearance above the terrain), smoothed.</summary>
+        /// <summary>
+        /// The ideal track at height z: a continuous path through the cross-sections that maximizes the summed lift
+        /// (with clearance above the terrain), found by dynamic programming. Between neighbouring sections the track
+        /// may shift sideways by at most <see cref="TrackMaxShift"/> and every metre of shift costs a little lift, so
+        /// it does not hop between two similar maxima (the per-section maximum zigzagged across the ridge).
+        /// </summary>
         private List<TrackPoint?> Track(int z, float[] lift)
         {
             var m = _m; var t = m._t;
             int ns = t.SectionCount;
-            var raw = new (double Off, float Lift)?[ns];
+            int no = (int)(2 * TrackMaxOffset / TrackOffsetStep) + 1;
+            // candidate lift per section and offset (NaN = in/too near the terrain or too weak)
+            var w = new float[ns, no]; var off = new double[ns, no];
             for (int s = 0; s < ns; s++)
-            {
-                double bestOff = 0; float best = float.NegativeInfinity;
-                for (double o = -TrackMaxOffset; o <= TrackMaxOffset; o += 100)
+                for (int i = 0; i < no; i++)
                 {
-                    var (x, y) = t.SectionPoint(s, m._crest[s] + o);
-                    float h = t.Sample(t.Elevation, x, y);
-                    if (!float.IsFinite(h) || h > z - TrackClearance) continue;
-                    float w = t.Sample(lift, x, y);
-                    if (float.IsFinite(w) && w > best) { best = w; bestOff = m._crest[s] + o; }
+                    double o = m._crest[s] - TrackMaxOffset + i * TrackOffsetStep;
+                    off[s, i] = o;
+                    var (x, y) = t.SectionPoint(s, o);
+                    float h = t.Sample(t.Elevation, x, y), l = t.Sample(lift, x, y);
+                    w[s, i] = float.IsFinite(h) && h <= z - TrackClearance && float.IsFinite(l) && l >= TrackMinLift ? l : float.NaN;
                 }
-                raw[s] = best >= TrackMinLift ? (bestOff, best) : null;
-            }
-            var res = new List<TrackPoint?>(ns);
-            for (int s = 0; s < ns; s++)
+
+            var res = new List<TrackPoint?>(new TrackPoint?[ns]);
+            var score = new double[ns, no]; var prev = new int[ns, no];
+            for (int s0 = 0; s0 < ns;)
             {
-                if (raw[s] is not { } p) { res.Add(null); continue; }
-                double sum = 0; int c = 0;
-                for (int q = Math.Max(0, s - 2); q <= Math.Min(ns - 1, s + 2); q++)
-                    if (raw[q] is { } r) { sum += r.Off; c++; }
-                var (x, y) = t.SectionPoint(s, sum / c);
-                float w = t.Sample(lift, x, y);
-                float h = t.Sample(t.Elevation, x, y);
-                // the smoothed point may slip into the terrain or out of the lift: keep the raw one then
-                if (!float.IsFinite(w) || w < TrackMinLift || h > z - TrackClearance) { (x, y) = t.SectionPoint(s, p.Off); w = p.Lift; }
-                res.Add(new TrackPoint(x, y, w));
+                // a run of consecutive sections with some usable lift
+                int s1 = s0;
+                while (s1 < ns && Enumerable.Range(0, no).Any(i => float.IsFinite(w[s1, i]))) s1++;
+                if (s1 == s0) { s0++; continue; }
+                for (int s = s0; s < s1; s++)
+                {
+                    // the best previous point within reach; failing that, the track restarts here
+                    double bestPrev = s > s0 ? Enumerable.Range(0, no).Max(j => float.IsFinite(w[s - 1, j]) ? score[s - 1, j] : double.NegativeInfinity) : 0;
+                    for (int i = 0; i < no; i++)
+                    {
+                        prev[s, i] = -1;
+                        if (!float.IsFinite(w[s, i])) { score[s, i] = double.NegativeInfinity; continue; }
+                        double gain = w[s, i] - TrackCrestCost * Math.Abs(off[s, i] - m._crest[s]) / 1000;
+                        double best = double.NegativeInfinity;
+                        if (s > s0)
+                            for (int j = 0; j < no; j++)
+                            {
+                                double shift = Math.Abs(off[s, i] - off[s - 1, j]);
+                                if (shift > TrackMaxShift || double.IsNegativeInfinity(score[s - 1, j])) continue;
+                                double c = score[s - 1, j] - TrackShiftCost * shift / 100;
+                                if (c > best) { best = c; prev[s, i] = j; }
+                            }
+                        // restarting costs more than any shift, so it only happens where the lift really jumps
+                        if (prev[s, i] < 0) best = s > s0 ? bestPrev - TrackRestartCost : 0;
+                        score[s, i] = best + gain;
+                    }
+                }
+                int k = Enumerable.Range(0, no).MaxBy(i => score[s1 - 1, i]);
+                for (int s = s1 - 1; s >= s0; s--)
+                {
+                    var (x, y) = t.SectionPoint(s, off[s, k]);
+                    res[s] = new TrackPoint(x, y, w[s, k]);
+                    if (s > s0)
+                        k = prev[s, k] >= 0 ? prev[s, k]
+                            : Enumerable.Range(0, no).MaxBy(j => float.IsFinite(w[s - 1, j]) ? score[s - 1, j] : double.NegativeInfinity);
+                }
+                s0 = s1;
             }
             return res;
         }

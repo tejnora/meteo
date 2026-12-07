@@ -84,6 +84,18 @@ public class SlopeTests
     }
 
     [Fact]
+    public void IdealTrackDoesNotZigzag()
+    {
+        var track = Model.Compute(Hour(8), null, null, null)!.Slice(600).Track;
+        for (int s = 1; s < track.Count; s++)
+        {
+            if (track[s] is not { } a || track[s - 1] is not { } b) continue;
+            double shift = Math.Abs(Terrain.ToAxis(a.X, a.Y).Offset - Terrain.ToAxis(b.X, b.Y).Offset);
+            Assert.True(shift <= SlopeModel.TrackMaxShift + 1, $"section {s}: {shift} m");
+        }
+    }
+
+    [Fact]
     public void WeakWindGivesNoTrack()
     {
         var s = Model.Compute(Hour(0.5), null, null, null)!.Slice(600);
