@@ -1,4 +1,7 @@
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Utilities;
+using NetTopologySuite.Operation.Overlay;
+using NetTopologySuite.Operation.OverlayNG;
 using Meteo.Core.Geo;
 using Meteo.Core.Model;
 using Meteo.Core.Styling;
@@ -369,7 +372,17 @@ public sealed class LayerBuilder
         {
             Title = $"{SlopeSite.Name} · {height} m n. m.", Subtitle = subtitle, Opacity = 0.8, Bounds = (w, s, e, n),
         };
-        Geometry Clip(Geometry geo) => geo.IsEmpty ? geo : geo.Intersection(area);
+        // contour polygons from the fine terrain grid can be slightly self-intersecting: the classic overlay then
+        // throws "non-noded intersection", so clip with the robust OverlayNG and repair the geometry if even that fails
+        Geometry Clip(Geometry geo)
+        {
+            if (geo.IsEmpty) return geo;
+            try { return OverlayNGRobust.Overlay(geo, area, SpatialFunction.Intersection); }
+            catch (TopologyException)
+            {
+                return OverlayNGRobust.Overlay(GeometryFixer.Fix(geo), area, SpatialFunction.Intersection);
+            }
+        }
 
         void AddRelief()
         {
