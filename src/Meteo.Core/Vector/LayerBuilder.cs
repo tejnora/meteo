@@ -351,52 +351,88 @@ public sealed class LayerBuilder
     /// <summary>Distance (m) the slope view reaches beyond the ends of the ridge axis and to each side of it.</summary>
     public const double SlopeViewBeyond = 3000, SlopeViewSide = 7000;
 
+    /// <summary>
+    /// The parts of the slope view that do not depend on the hour – the view band, terrain contours, crest line and
+    /// the terrain above each slice height. Built once per terrain: the contours alone took most of every slope layer.
+    /// </summary>
+    private sealed class SlopeStatic
+    {
+        public required Physics.SlopeModel Model { get; init; }
+        public required Polygon Area { get; init; }
+        public required (double W, double S, double E, double N) Bounds { get; init; }
+        public required IReadOnlyList<StyledLine> Relief { get; init; }
+        public System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<Geometry>> Ground { get; } = new();
+    }
+
+    private volatile SlopeStatic? _slopeStatic;
+    private readonly object _slopeStaticLock = new();
+
+    private SlopeStatic GetSlopeStatic(Physics.SlopeModel model)
+    {
+        if (_slopeStatic is { } st && st.Model == model) return st;
+        lock (_slopeStaticLock)
+        {
+            if (_slopeStatic is { } again && again.Model == model) return again;
+            var terrain = model.Terrain;
+            var g = terrain.Grid;
+            var gf = new GeometryFactory();
+
+            // the view: a band along the ridge axis (not the whole computation window)
+            (double X, double Y) P(double along, double across) =>
+                (terrain.AxisStart.X + terrain.Along.X * along + terrain.Across.X * across,
+                 terrain.AxisStart.Y + terrain.Along.Y * along + terrain.Across.Y * across);
+            var corners = new[] { P(-SlopeViewBeyond, -SlopeViewSide), P(terrain.AxisLength + SlopeViewBeyond, -SlopeViewSide),
+                                  P(terrain.AxisLength + SlopeViewBeyond, SlopeViewSide), P(-SlopeViewBeyond, SlopeViewSide) };
+            var area = gf.CreatePolygon(corners.Append(corners[0]).Select(c => new Coordinate(c.X, c.Y)).ToArray());
+            var env = area.EnvelopeInternal;
+            var (w, s) = UtmProjection.Zone33.Inverse(env.MinX, env.MinY);
+            var (e, n) = UtmProjection.Zone33.Inverse(env.MaxX, env.MaxY);
+
+            // contour lines of the terrain every 50 m (thicker every 100 m), the crest line and the view outline
+            var relief = new List<StyledLine>();
+            for (int level = 250; level <= 850; level += 50)
+            {
+                var lines = SlopeClip(Contour(terrain.Elevation, level, g).Boundary, area);
+                if (!lines.IsEmpty) relief.Add(new StyledLine(lines, ColorScale.SlopeContour, level % 100 == 0 ? 0.9 : 0.4));
+            }
+            var crest = model.CrestOffsets;
+            var pts = Enumerable.Range(0, crest.Length).Select(i => terrain.SectionPoint(i, crest[i])).Select(c => new Coordinate(c.X, c.Y)).ToArray();
+            if (pts.Length >= 2) relief.Add(new StyledLine(gf.CreateLineString(pts), ColorScale.SlopeCrest, 2.5));
+            relief.Add(new StyledLine(area.Boundary, ColorScale.SlopeArea, 1.5, Dashed: true));
+
+            return _slopeStatic = new SlopeStatic { Model = model, Area = area, Bounds = (w, s, e, n), Relief = relief };
+        }
+    }
+
+    /// <summary>
+    /// Clips to the slope view. Contour polygons from the fine terrain grid can be slightly self-intersecting: the
+    /// classic overlay then throws "non-noded intersection", so clip with the robust OverlayNG and repair the geometry
+    /// if even that fails.
+    /// </summary>
+    private static Geometry SlopeClip(Geometry geo, Geometry area)
+    {
+        if (geo.IsEmpty) return geo;
+        try { return OverlayNGRobust.Overlay(geo, area, SpatialFunction.Intersection); }
+        catch (TopologyException)
+        {
+            return OverlayNGRobust.Overlay(GeometryFixer.Fix(geo), area, SpatialFunction.Intersection);
+        }
+    }
+
     /// <summary>A slice of the ridge forecast: lift, terrain above the slice, wind, showers, thermal breakup, ideal track.</summary>
     public VectorLayer BuildSlope(Physics.SlopeModel.SlopeHour? hour, Physics.SlopeSlice? slice, Physics.SlopeModel model, int height, string subtitle)
     {
         var terrain = model.Terrain;
         var g = terrain.Grid;
         var gf = new GeometryFactory();
-
-        // the view: a band along the ridge axis (not the whole computation window)
-        (double X, double Y) P(double along, double across) =>
-            (terrain.AxisStart.X + terrain.Along.X * along + terrain.Across.X * across,
-             terrain.AxisStart.Y + terrain.Along.Y * along + terrain.Across.Y * across);
-        var corners = new[] { P(-SlopeViewBeyond, -SlopeViewSide), P(terrain.AxisLength + SlopeViewBeyond, -SlopeViewSide),
-                              P(terrain.AxisLength + SlopeViewBeyond, SlopeViewSide), P(-SlopeViewBeyond, SlopeViewSide) };
-        var area = gf.CreatePolygon(corners.Append(corners[0]).Select(c => new Coordinate(c.X, c.Y)).ToArray());
-        var env = area.EnvelopeInternal;
-        var (w, s) = UtmProjection.Zone33.Inverse(env.MinX, env.MinY);
-        var (e, n) = UtmProjection.Zone33.Inverse(env.MaxX, env.MaxY);
+        var st = GetSlopeStatic(model);
+        var area = st.Area;
         var layer = new VectorLayer
         {
-            Title = $"{SlopeSite.Name} · {height} m n. m.", Subtitle = subtitle, Opacity = 0.8, Bounds = (w, s, e, n),
+            Title = $"{SlopeSite.Name} · {height} m n. m.", Subtitle = subtitle, Opacity = 0.8, Bounds = st.Bounds,
         };
-        // contour polygons from the fine terrain grid can be slightly self-intersecting: the classic overlay then
-        // throws "non-noded intersection", so clip with the robust OverlayNG and repair the geometry if even that fails
-        Geometry Clip(Geometry geo)
-        {
-            if (geo.IsEmpty) return geo;
-            try { return OverlayNGRobust.Overlay(geo, area, SpatialFunction.Intersection); }
-            catch (TopologyException)
-            {
-                return OverlayNGRobust.Overlay(GeometryFixer.Fix(geo), area, SpatialFunction.Intersection);
-            }
-        }
-
-        void AddRelief()
-        {
-            // contour lines of the terrain every 50 m (thicker every 100 m) and the crest line
-            for (int level = 250; level <= 850; level += 50)
-            {
-                var lines = Clip(Contour(terrain.Elevation, level, g).Boundary);
-                if (!lines.IsEmpty) layer.Lines.Add(new StyledLine(lines, ColorScale.SlopeContour, level % 100 == 0 ? 0.9 : 0.4));
-            }
-            var crest = model.CrestOffsets;
-            var pts = Enumerable.Range(0, crest.Length).Select(i => terrain.SectionPoint(i, crest[i])).Select(c => new Coordinate(c.X, c.Y)).ToArray();
-            if (pts.Length >= 2) layer.Lines.Add(new StyledLine(gf.CreateLineString(pts), ColorScale.SlopeCrest, 2.5));
-            layer.Lines.Add(new StyledLine(area.Boundary, ColorScale.SlopeArea, 1.5, Dashed: true));
-        }
+        Geometry Clip(Geometry geo) => SlopeClip(geo, area);
+        void AddRelief() => layer.Lines.AddRange(st.Relief);
 
         if (hour is null || slice is null)
         {
@@ -411,7 +447,7 @@ public sealed class LayerBuilder
             var band = Clip(Contour(slice.Lift, ColorScale.SlopeLift.Levels[l], g));
             if (!band.IsEmpty) layer.Polygons.Add(new StyledPolygon(band, ColorScale.SlopeLift.Colors[l], Value: ColorScale.SlopeLift.Levels[l]));
         }
-        var ground = Clip(Contour(terrain.Elevation, height, g));
+        var ground = st.Ground.GetOrAdd(height, h => new Lazy<Geometry>(() => Clip(Contour(terrain.Elevation, h, g)))).Value;
         if (!ground.IsEmpty) layer.Polygons.Add(new StyledPolygon(ground, ColorScale.SlopeTerrain, ColorScale.SlopeCrest, 1, Value: height));
 
         var broken = Clip(Contour(slice.Disruption, 0.5, g));

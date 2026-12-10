@@ -76,10 +76,21 @@ export default function App() {
   // background loading of the other hours of the selected day and layer
   const client = useQueryClient();
   const requestKey = request && `${request.version}|${request.layer.id}|${request.day}`;
+  // only once the shown layer itself has arrived (not the previous one kept as placeholder), and a moment later, so
+  // quickly stepping through layers or heights does not start loads that would be thrown away at once
+  const shownLoaded = layer.isSuccess && !layer.isPlaceholderData;
   useEffect(() => {
-    if (request && day && layer.isSuccess) prefetchHours(client, request, day.hours);
+    if (!request || !day || !shownLoaded) return;
+    let stop = () => {};
+    const timer = window.setTimeout(() => {
+      stop = prefetchHours(client, request, day.hours);
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+      stop();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestKey, layer.isSuccess]);
+  }, [requestKey, shownLoaded]);
 
   // ←/→ = hour (or collapse/expand a group header), ↑/↓ = move in the layer tree (not while a slider or text field has the focus – they use the arrows themselves)
   useEffect(() => {

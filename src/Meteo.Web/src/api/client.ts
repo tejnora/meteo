@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { FeatureCollection } from 'geojson';
 import type { BaseMap, ForecastInfo, LayerData, LayerInfo, PointInfo } from './types';
 
@@ -52,12 +52,36 @@ export function useLayer(req: LayerRequest | null) {
   });
 }
 
-/** Loads the other hours of the day in the background so moving the hour slider is instant. */
-export function prefetchHours(client: QueryClient, req: LayerRequest, hours: number[]) {
-  if (req.layer.daily) return;
+/** Background loads at a time: the browser allows only 6 connections, the shown layer must never wait behind them. */
+const PREFETCH_PARALLEL = 2;
+
+/**
+ * Loads the other hours of the day in the background so moving the hour slider is instant. Returns a function that
+ * stops it and aborts the loads still running – call it when the layer or day changes, otherwise the loads of a
+ * layer no longer shown (e.g. every height passed while dragging the slope slider) block the one shown.
+ */
+export function prefetchHours(client: QueryClient, req: LayerRequest, hours: number[]): () => void {
+  if (req.layer.daily) return () => {};
   // nearest hours first
-  const order = [...hours].sort((a, b) => Math.abs(a - req.hour) - Math.abs(b - req.hour));
-  for (const hour of order) void client.prefetchQuery(layerOptions({ ...req, hour }));
+  const order = hours.filter((h) => h !== req.hour).sort((a, b) => Math.abs(a - req.hour) - Math.abs(b - req.hour));
+  let stopped = false;
+  const started: QueryKey[] = [];
+  const worker = async () => {
+    for (let hour = order.shift(); hour !== undefined && !stopped; hour = order.shift()) {
+      const options = layerOptions({ ...req, hour });
+      if (client.getQueryData(options.queryKey) !== undefined) continue;
+      started.push(options.queryKey);
+      await client.prefetchQuery(options);
+    }
+  };
+  for (let i = 0; i < PREFETCH_PARALLEL; i++) void worker();
+  return () => {
+    stopped = true;
+    // aborts the fetch (and with it the server's work); a query being shown keeps its observer and is not touched
+    for (const queryKey of started)
+      if (client.getQueryCache().find({ queryKey, exact: true })?.getObserversCount() === 0)
+        void client.cancelQueries({ queryKey, exact: true });
+  };
 }
 
 export function fetchPoint(layer: string, day: string, hour: number, lat: number, lon: number, signal: AbortSignal) {
