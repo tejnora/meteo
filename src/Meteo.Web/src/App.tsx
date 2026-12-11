@@ -15,6 +15,8 @@ import { useLayerTree } from './useLayerTree';
 import SidePanel, { type DisplayOptions } from './components/SidePanel';
 import { HourArrows, Legend, LegendButton, PointerInfo, TitleBox } from './components/MapOverlays';
 import StatusBar from './components/StatusBar';
+import RoutePanel from './components/RoutePanel';
+import { useRoute } from './route/useRoute';
 
 const MeteogramDialog = lazy(() => import('./components/MeteogramDialog'));
 
@@ -49,6 +51,10 @@ export default function App() {
   const { day, hour, layer: layerInfo } = selection;
   // turn points belong to the ridge forecast: only on its layers
   const hasTurnpoints = (turnpoints.data?.features.length ?? 0) > 0 && /^Slope-/.test(layerInfo?.id ?? '');
+  // planned route between aerodromes and turn points (the last one kept in a cookie), shown on every layer;
+  // edited only with the route tool on – clicks then do not open meteograms
+  const route = useRoute();
+  const planning = route.editing;
 
   // airspace state at the selected hour (daily layers: noon); TRA/TSA from the AUP/UUP of ŘLP
   const moment = day ? pragueToUtc(day.date, hour ?? 12) : null;
@@ -101,6 +107,10 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest('input, textarea, [role="slider"]')) return;
+      if (e.key === 'Escape' && planning && route.drawing) {
+        route.finish();
+        return;
+      }
       const actions: Record<string, () => void> = {
         // on a group header ←/→ collapse/expand it, otherwise they change the hour
         ArrowRight: () => tree.horizontal(1) || selection.step(1),
@@ -115,7 +125,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selection, tree]);
+  }, [selection, tree, planning, route]);
 
   // value under the cursor: the position at once, the forecast value after a short pause (debounced request)
   const [pointer, setPointer] = useState<LngLat | null>(null);
@@ -176,6 +186,7 @@ export default function App() {
       notices={display.showAirspaces ? notices : undefined}
       hasTurnpoints={hasTurnpoints}
       hasMapPoints={hasMapPoints}
+      routePanel={<RoutePanel state={route} />}
     />
   );
   const error = forecast.error?.message ?? layer.error?.message ?? baseMap.error?.message ?? null;
@@ -212,6 +223,13 @@ export default function App() {
             showMapPoints={hasMapPoints && display.showMapPoints}
             onPointer={onPointer}
             onAerodromeClick={onAerodromeClick}
+            planning={planning}
+            route={route.route}
+            routeDrawing={route.drawing}
+            onRoutePoint={route.click}
+            onRouteEnd={route.finish}
+            onRouteMove={route.move}
+            onRouteInsert={route.insert}
           />
           </Suspense>
           {(layer.isFetching || baseMap.isLoading) && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0 }} />}

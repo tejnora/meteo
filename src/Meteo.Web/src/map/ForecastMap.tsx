@@ -12,6 +12,7 @@ import { thinSymbols, windArrows } from './geometry';
 import { MAPPOINT_COLOR, MAPPOINT_TRI_PX, turnpointImage, turnpointLabel, turnpointWithLabel, type TurnpointProps } from './turnpoints';
 import { AERODROME_COLORS, buildAerodromeImages, labelImage, type AerodromeCategory, type AerodromeProps } from './aerodromes';
 import type { AirspaceProps } from './airspaces';
+import { faiAreas, insertPoint, legLabel, movePoint, routeFeatures, routeMarks, type RoutePoint } from '../route/route';
 
 // Everything is vector: relief, borders, forecast polygons and lines come as GeoJSON and are drawn by WebGL;
 // wind arrows are line geometry recomputed on zoom. Only cloud symbols and hatch tiles are images (rendered from SVG /
@@ -42,7 +43,24 @@ export interface ForecastMapProps {
   onPointer: (pos: LngLat | null, aerodrome: AerodromeProps | null, airspaces: AirspaceProps[], turnpoint: TurnpointProps | null) => void;
   /** Click (tap) on an aerodrome symbol: its meteogram. */
   onAerodromeClick: (aerodrome: AerodromeProps) => void;
+  /** Route tool on: clicks on aerodromes and turn points edit the route (no meteogram). */
+  planning: boolean;
+  /** The planned route, shown on every layer. */
+  route: RoutePoint[];
+  /** The route is being drawn: a line follows the cursor from its last point. */
+  routeDrawing: boolean;
+  /** Click on a point while the route tool is on; false = the click changed nothing. */
+  onRoutePoint: (point: RoutePoint) => boolean;
+  /** Right click while drawing: the route is finished. */
+  onRouteEnd: () => void;
+  /** A point of the route dragged (route tool on) onto another aerodrome or turn point. */
+  onRouteMove: (index: number, point: RoutePoint) => void;
+  /** The length label of a leg dragged onto an aerodrome or turn point: inserted before the index. */
+  onRouteInsert: (index: number, point: RoutePoint) => void;
 }
+
+const ROUTE_COLOR = '#202124';
+const FAI_COLOR = '#8E24AA';
 
 setWorkerUrl(workerUrl);
 
@@ -93,6 +111,12 @@ const STYLE: StyleSpecification = {
     airspaces: { type: 'geojson', data: EMPTY },
     turnpoints: { type: 'geojson', data: EMPTY },
     mappoints: { type: 'geojson', data: EMPTY },
+    fai: { type: 'geojson', data: EMPTY },
+    route: { type: 'geojson', data: EMPTY },
+    routePoints: { type: 'geojson', data: EMPTY },
+    routeLabels: { type: 'geojson', data: EMPTY },
+    routeMarks: { type: 'geojson', data: EMPTY },
+    rubber: { type: 'geojson', data: EMPTY },
   },
   layers: [
     { id: 'background', type: 'background', paint: { 'background-color': MAP_BACKGROUND } },
@@ -172,6 +196,9 @@ const STYLE: StyleSpecification = {
         ],
       },
     },
+    // FAI areas of the planned triangle (where its turn points may lie and the triangle stays FAI)
+    { id: 'fai-fill', type: 'fill', source: 'fai', paint: { 'fill-color': FAI_COLOR, 'fill-opacity': 0.12 } },
+    { id: 'fai-line', type: 'line', source: 'fai', layout: { 'line-join': 'round' }, paint: { 'line-color': FAI_COLOR, 'line-width': 1.3, 'line-opacity': 0.8 } },
     {
       id: 'arrow-halo', type: 'line', source: 'arrows',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
@@ -238,6 +265,43 @@ const STYLE: StyleSpecification = {
       id: 'turnpoint-label', type: 'symbol', source: 'turnpoints', minzoom: 8,
       layout: { 'icon-image': ['concat', 'tpl-', ['to-string', ['get', 'id']]], 'icon-anchor': 'bottom', 'icon-offset': [0, -8], 'icon-allow-overlap': false },
     },
+    // planned route on top: the legs, the line following the cursor while drawing, the points and the leg lengths
+    // turn point cylinders (r = 0.5 km) under the route
+    { id: 'cylinder-fill', type: 'fill', source: 'routeMarks', filter: ['==', ['get', 'kind'], 'cylinder'], paint: { 'fill-color': ROUTE_COLOR, 'fill-opacity': 0.12 } },
+    { id: 'cylinder-line', type: 'line', source: 'routeMarks', filter: ['==', ['get', 'kind'], 'cylinder'], paint: { 'line-color': ROUTE_COLOR, 'line-width': 1.2 } },
+    { id: 'route-halo', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': 'rgba(255,255,255,0.85)', 'line-width': 5.5 } },
+    { id: 'route-line', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ROUTE_COLOR, 'line-width': 2.5 } },
+    {
+      id: 'rubber-line', type: 'line', source: 'rubber', filter: ['==', ['geometry-type'], 'LineString'],
+      layout: { 'line-cap': 'round' }, paint: { 'line-color': ROUTE_COLOR, 'line-width': 2, 'line-dasharray': [2, 2] },
+    },
+    // start and finish lines (1 km, perpendicular to the first / last leg)
+    {
+      id: 'gate-halo', type: 'line', source: 'routeMarks', filter: ['!=', ['get', 'kind'], 'cylinder'],
+      layout: { 'line-cap': 'round' }, paint: { 'line-color': 'rgba(255,255,255,0.9)', 'line-width': 6 },
+    },
+    {
+      id: 'gate-line', type: 'line', source: 'routeMarks', filter: ['!=', ['get', 'kind'], 'cylinder'],
+      layout: { 'line-cap': 'round' },
+      paint: { 'line-color': ['match', ['get', 'kind'], 'start', '#2E7D32', '#C62828'], 'line-width': 3.5 },
+    },
+    {
+      id: 'route-point', type: 'circle', source: 'routePoints',
+      paint: {
+        'circle-radius': ['case', ['get', 'first'], 6, 4.5],
+        'circle-color': ['case', ['get', 'first'], '#FFFFFF', ROUTE_COLOR],
+        'circle-stroke-color': ['case', ['get', 'first'], ROUTE_COLOR, '#FFFFFF'],
+        'circle-stroke-width': 2,
+      },
+    },
+    {
+      id: 'route-label', type: 'symbol', source: 'routeLabels',
+      layout: { 'icon-image': ['get', 'icon'], 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+    },
+    {
+      id: 'rubber-label', type: 'symbol', source: 'rubber', filter: ['==', ['geometry-type'], 'Point'],
+      layout: { 'icon-image': ['get', 'icon'], 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+    },
   ],
 };
 
@@ -247,6 +311,7 @@ function setData(map: MlMap, source: string, data: FeatureCollection) {
 
 export default function ForecastMap({
   baseMap, layer, bounds, innerBounds, showRelief, showBorders, showArrows, aerodromes, showAerodromes, airspaces, showAirspaces, turnpoints, showTurnpoints, mapPoints, showMapPoints, onPointer, onAerodromeClick,
+  planning, route, routeDrawing, onRoutePoint, onRouteEnd, onRouteMove, onRouteInsert,
 }: ForecastMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
@@ -255,6 +320,9 @@ export default function ForecastMap({
   onPointerRef.current = onPointer;
   const onAerodromeClickRef = useRef(onAerodromeClick);
   onAerodromeClickRef.current = onAerodromeClick;
+  // planning state for the map event handlers (registered once)
+  const planRef = useRef({ planning, route, routeDrawing, onRoutePoint, onRouteEnd, onRouteMove, onRouteInsert });
+  planRef.current = { planning, route, routeDrawing, onRoutePoint, onRouteEnd, onRouteMove, onRouteInsert };
   // names of the general turn points by id: their label images are made only when the map needs them (thousands of points)
   const mapPointNames = useRef(new Map<string, string>());
   const layerRef = useRef<LayerData | null>(layer);
@@ -290,6 +358,7 @@ export default function ForecastMap({
       const [kind, color, spacing, dir] = id.split('|');
       if (kind === 'hatch' && !map.hasImage(id))
         map.addImage(id, hatchImage(color, Number(spacing), dir === 'b', PIXEL_RATIO), { pixelRatio: PIXEL_RATIO });
+      if (kind === 'rl' && !map.hasImage(id)) map.addImage(id, turnpointLabel(color, PIXEL_RATIO, ROUTE_COLOR, 11.5), { pixelRatio: PIXEL_RATIO });
       const name = kind === 'mpl' ? mapPointNames.current.get(color) : undefined;
       if (name && !map.hasImage(id)) map.addImage(id, turnpointWithLabel(name, PIXEL_RATIO, MAPPOINT_COLOR, MAPPOINT_TRI_PX, 10.5), { pixelRatio: PIXEL_RATIO });
     });
@@ -312,16 +381,124 @@ export default function ForecastMap({
       if (layers.length === 0) return null;
       return (map.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]], { layers })[0]?.properties as TurnpointProps | undefined) ?? null;
     };
+    // aerodrome or turn point nearest to the cursor (of those the map shows), as a point of the route
+    const routePointAt = (p: { x: number; y: number }): { point: RoutePoint; ad: AerodromeProps | null } | null => {
+      const layers = ['aerodrome', 'turnpoint', 'mappoint', 'mappoint-label'].filter((l) => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none');
+      if (layers.length === 0) return null;
+      let best: { point: RoutePoint; ad: AerodromeProps | null } | null = null;
+      let bestD = Infinity;
+      for (const f of map.queryRenderedFeatures([[p.x - 10, p.y - 10], [p.x + 10, p.y + 10]], { layers })) {
+        if (f.geometry.type !== 'Point') continue;
+        const [lon, lat] = f.geometry.coordinates;
+        const s = map.project([lon, lat]);
+        const d = Math.hypot(s.x - p.x, s.y - p.y);
+        if (d >= bestD) continue;
+        bestD = d;
+        const isAd = f.layer.id === 'aerodrome';
+        const props = f.properties as AerodromeProps & TurnpointProps;
+        best = {
+          point: { kind: isAd ? 'ad' : 'tp', name: isAd ? `${props.icao} ${props.name}` : props.name, lon, lat },
+          ad: isAd ? (props as AerodromeProps) : null,
+        };
+      }
+      return best;
+    };
+    // while drawing, a dashed line with its length from the last point of the route to the cursor (or the point under it)
+    const drawRubber = (p: { x: number; y: number } | null, lngLat: LngLat | null) => {
+      const { planning: on, route: r, routeDrawing: drawing } = planRef.current;
+      const last = r[r.length - 1];
+      if (!on || !drawing || !last || !p || !lngLat) {
+        setData(map, 'rubber', EMPTY);
+        return;
+      }
+      const snap = routePointAt(p)?.point;
+      const to = snap ?? { lon: lngLat.lng, lat: lngLat.lat };
+      setData(map, 'rubber', {
+        type: 'FeatureCollection',
+        features: [
+          { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[last.lon, last.lat], [to.lon, to.lat]] } },
+          legLabel(last, to),
+        ],
+      });
+    };
+    // dragging a point of the route (route tool on) onto another aerodrome or turn point
+    const routeIndexAt = (p: { x: number; y: number }): number | null => {
+      if (!map.getLayer('route-point')) return null;
+      // several points of the route at one place (e.g. the start and the end): the last one is moved
+      const hits = map.queryRenderedFeatures([[p.x - 7, p.y - 7], [p.x + 7, p.y + 7]], { layers: ['route-point'] });
+      return hits.length ? Math.max(...hits.map((f) => Number(f.properties.i))) : null;
+    };
+    // the length label in the middle of a leg: dragged onto a point, that point is inserted into the leg
+    const legAt = (p: { x: number; y: number }): number | null => {
+      if (!map.getLayer('route-label')) return null;
+      const f = map.queryRenderedFeatures([p.x, p.y], { layers: ['route-label'] })[0];
+      return f && f.properties.leg != null ? Number(f.properties.leg) : null;
+    };
+    // index = the point moved, or (insert) the index the new point gets
+    let drag: { index: number; insert: boolean; x: number; y: number; moved: boolean; target: RoutePoint | null } | null = null;
+    let swallowClick = false;
+    map.on('mousedown', (e) => {
+      if (!planRef.current.planning || e.originalEvent.button !== 0) return;
+      const index = routeIndexAt(e.point);
+      const leg = index == null ? legAt(e.point) : null;
+      if (index == null && leg == null) return;
+      e.preventDefault(); // no map panning while a point is dragged
+      drag = { index: index ?? leg! + 1, insert: index == null, x: e.point.x, y: e.point.y, moved: false, target: null };
+    });
+    const endDrag = () => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      if (!d.moved) return; // a plain click (e.g. on the last point to continue drawing)
+      swallowClick = true;
+      window.setTimeout(() => { swallowClick = false; }, 0);
+      if (d.target) (d.insert ? planRef.current.onRouteInsert : planRef.current.onRouteMove)(d.index, d.target);
+      else showRoute(map, planRef.current.route); // dropped beside the points: the route stays as it was
+    };
+    map.on('mouseup', endDrag);
     map.on('mousemove', (e) => {
+      if (drag) {
+        if (!drag.moved && Math.hypot(e.point.x - drag.x, e.point.y - drag.y) < 4) return;
+        drag.moved = true;
+        setData(map, 'rubber', EMPTY);
+        const snap = routePointAt(e.point)?.point ?? null;
+        drag.target = snap;
+        const free: RoutePoint = { kind: 'tp', name: '', lon: e.lngLat.lng, lat: e.lngLat.lat };
+        const r = planRef.current.route;
+        showRoute(map, (drag.insert ? insertPoint : movePoint)(r, drag.index, snap ?? free) ?? r);
+        map.getCanvas().style.cursor = snap ? 'grabbing' : 'not-allowed';
+        return;
+      }
       const ad = aerodromeAt(e.point);
-      map.getCanvas().style.cursor = ad ? 'pointer' : ''; // an aerodrome opens its meteogram
+      const planning = planRef.current.planning;
+      // an aerodrome opens its meteogram; while planning, every point that can be added to the route or dragged
+      map.getCanvas().style.cursor = (planning ? routeIndexAt(e.point) != null || legAt(e.point) != null || routePointAt(e.point) : ad) ? 'pointer' : '';
       onPointerRef.current(e.lngLat, ad, airspacesAt(e.point), turnpointAt(e.point));
+      drawRubber(e.point, e.lngLat);
     });
     map.on('click', (e) => {
+      if (swallowClick) return;
+      if (planRef.current.planning) {
+        const hit = routePointAt(e.point);
+        if (hit) planRef.current.onRoutePoint(hit.point);
+        return;
+      }
       const ad = aerodromeAt(e.point);
       if (ad) onAerodromeClickRef.current(ad);
     });
-    map.on('mouseout', () => onPointerRef.current(null, null, [], null));
+    map.on('contextmenu', (e) => {
+      if (!planRef.current.planning || !planRef.current.routeDrawing) return;
+      e.preventDefault();
+      planRef.current.onRouteEnd();
+    });
+    map.on('mouseout', () => {
+      if (drag) {
+        drag.target = null;
+        endDrag();
+      }
+      onPointerRef.current(null, null, [], null);
+      drawRubber(null, null);
+    });
     // arrows and symbol density depend on the zoom
     map.on('zoomend', () => {
       const l = layerRef.current;
@@ -424,6 +601,17 @@ export default function ForecastMap({
     setData(map, 'mappoints', mapPoints ?? EMPTY);
   }, [mapPoints, ready]);
 
+  // ---- planned route ----
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    showRoute(map, route);
+    if (!planning || !routeDrawing || route.length === 0) setData(map, 'rubber', EMPTY);
+    // a double click finishes the route (second click on its last point) – it must not zoom then
+    if (planning) map.doubleClickZoom.disable();
+    else map.doubleClickZoom.enable();
+  }, [planning, route, routeDrawing, ready]);
+
   // ---- airspaces ----
   useEffect(() => {
     const map = mapRef.current;
@@ -454,6 +642,16 @@ export default function ForecastMap({
   }, [showRelief, showBorders, showArrows, showAerodromes, showAirspaces, showTurnpoints, showMapPoints, ready]);
 
   return <div ref={container} style={{ position: 'absolute', inset: 0 }} />;
+}
+
+/** The route line, its points, leg lengths and FAI areas. */
+function showRoute(map: MlMap, route: RoutePoint[]) {
+  const { line, points, labels } = routeFeatures(route);
+  setData(map, 'route', line);
+  setData(map, 'routePoints', points);
+  setData(map, 'routeLabels', labels);
+  setData(map, 'fai', faiAreas(route));
+  setData(map, 'routeMarks', routeMarks(route));
 }
 
 /** Centres the box and zooms so that it covers the whole view (fitBounds would only make it fit inside). */

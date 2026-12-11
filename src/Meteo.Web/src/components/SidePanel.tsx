@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import {
   Box, Button, Chip, Collapse, FormControlLabel, IconButton, List, ListItemButton, ListItemText, Slider, Stack,
   Switch, Tooltip, Typography,
@@ -44,6 +44,8 @@ interface Props {
   hasTurnpoints?: boolean;
   /** General turn points of the map are uploaded (switch shown). */
   hasMapPoints?: boolean;
+  /** The planned route (a collapsible box under the state boxes). */
+  routePanel?: ReactNode;
 }
 
 const localTime = new Intl.DateTimeFormat('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' });
@@ -79,7 +81,7 @@ function hourInfo(hours: number[]) {
     : `${hours.length} hodin: ${String(hours[0]).padStart(2, '0')}:00–${String(hours[hours.length - 1]).padStart(2, '0')}:00`;
 }
 
-export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree, airspaceNote, airspaceUse, notices, hasTurnpoints, hasMapPoints }: Props) {
+export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree, airspaceNote, airspaceUse, notices, hasTurnpoints, hasMapPoints, routePanel }: Props) {
   const { day, hour, hourIndex, layer } = selection;
   const hours = day?.hours ?? [];
   const daily = layer?.daily ?? false;
@@ -101,6 +103,7 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
       </Typography>
       <ForecastAge info={info} />
       {airspaceUse && <AirspaceStatus use={airspaceUse} />}
+      {routePanel}
 
       <Section title="Den" />
       <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 0.75 }}>
