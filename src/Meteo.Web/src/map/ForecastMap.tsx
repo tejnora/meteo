@@ -382,12 +382,13 @@ export default function ForecastMap({
       return (map.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]], { layers })[0]?.properties as TurnpointProps | undefined) ?? null;
     };
     // aerodrome or turn point nearest to the cursor (of those the map shows), as a point of the route
-    const routePointAt = (p: { x: number; y: number }): { point: RoutePoint; ad: AerodromeProps | null } | null => {
+    // (r = search radius in pixels: larger for a finger than for the mouse)
+    const routePointAt = (p: { x: number; y: number }, r = 10): { point: RoutePoint; ad: AerodromeProps | null } | null => {
       const layers = ['aerodrome', 'turnpoint', 'mappoint', 'mappoint-label'].filter((l) => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none');
       if (layers.length === 0) return null;
       let best: { point: RoutePoint; ad: AerodromeProps | null } | null = null;
       let bestD = Infinity;
-      for (const f of map.queryRenderedFeatures([[p.x - 10, p.y - 10], [p.x + 10, p.y + 10]], { layers })) {
+      for (const f of map.queryRenderedFeatures([[p.x - r, p.y - r], [p.x + r, p.y + r]], { layers })) {
         if (f.geometry.type !== 'Point') continue;
         const [lon, lat] = f.geometry.coordinates;
         const s = map.project([lon, lat]);
@@ -422,28 +423,45 @@ export default function ForecastMap({
       });
     };
     // dragging a point of the route (route tool on) onto another aerodrome or turn point
-    const routeIndexAt = (p: { x: number; y: number }): number | null => {
+    const routeIndexAt = (p: { x: number; y: number }, r = 7): number | null => {
       if (!map.getLayer('route-point')) return null;
       // several points of the route at one place (e.g. the start and the end): the last one is moved
-      const hits = map.queryRenderedFeatures([[p.x - 7, p.y - 7], [p.x + 7, p.y + 7]], { layers: ['route-point'] });
+      const hits = map.queryRenderedFeatures([[p.x - r, p.y - r], [p.x + r, p.y + r]], { layers: ['route-point'] });
       return hits.length ? Math.max(...hits.map((f) => Number(f.properties.i))) : null;
     };
     // the length label in the middle of a leg: dragged onto a point, that point is inserted into the leg
-    const legAt = (p: { x: number; y: number }): number | null => {
+    const legAt = (p: { x: number; y: number }, r = 0): number | null => {
       if (!map.getLayer('route-label')) return null;
-      const f = map.queryRenderedFeatures([p.x, p.y], { layers: ['route-label'] })[0];
+      const f = map.queryRenderedFeatures([[p.x - r, p.y - r], [p.x + r, p.y + r]], { layers: ['route-label'] })[0];
       return f && f.properties.leg != null ? Number(f.properties.leg) : null;
     };
     // index = the point moved, or (insert) the index the new point gets
     let drag: { index: number; insert: boolean; x: number; y: number; moved: boolean; target: RoutePoint | null } | null = null;
     let swallowClick = false;
+    /** Starts dragging a point of the route or a leg label under p; false = nothing to drag there. */
+    const startDrag = (p: { x: number; y: number }, r?: number) => {
+      const index = routeIndexAt(p, r);
+      const leg = index == null ? legAt(p, r) : null;
+      if (index == null && leg == null) return false;
+      drag = { index: index ?? leg! + 1, insert: index == null, x: p.x, y: p.y, moved: false, target: null };
+      return true;
+    };
+    /** Drag preview: the route with the point moved (inserted) where it would snap, or at the pointer. */
+    const moveDrag = (p: { x: number; y: number }, lngLat: LngLat, r?: number) => {
+      if (!drag) return;
+      if (!drag.moved && Math.hypot(p.x - drag.x, p.y - drag.y) < 4) return;
+      drag.moved = true;
+      setData(map, 'rubber', EMPTY);
+      const snap = routePointAt(p, r)?.point ?? null;
+      drag.target = snap;
+      const free: RoutePoint = { kind: 'tp', name: '', lon: lngLat.lng, lat: lngLat.lat };
+      const route = planRef.current.route;
+      showRoute(map, (drag.insert ? insertPoint : movePoint)(route, drag.index, snap ?? free) ?? route);
+      map.getCanvas().style.cursor = snap ? 'grabbing' : 'not-allowed';
+    };
     map.on('mousedown', (e) => {
       if (!planRef.current.planning || e.originalEvent.button !== 0) return;
-      const index = routeIndexAt(e.point);
-      const leg = index == null ? legAt(e.point) : null;
-      if (index == null && leg == null) return;
-      e.preventDefault(); // no map panning while a point is dragged
-      drag = { index: index ?? leg! + 1, insert: index == null, x: e.point.x, y: e.point.y, moved: false, target: null };
+      if (startDrag(e.point)) e.preventDefault(); // no map panning while a point is dragged
     });
     const endDrag = () => {
       if (!drag) return;
@@ -458,15 +476,7 @@ export default function ForecastMap({
     map.on('mouseup', endDrag);
     map.on('mousemove', (e) => {
       if (drag) {
-        if (!drag.moved && Math.hypot(e.point.x - drag.x, e.point.y - drag.y) < 4) return;
-        drag.moved = true;
-        setData(map, 'rubber', EMPTY);
-        const snap = routePointAt(e.point)?.point ?? null;
-        drag.target = snap;
-        const free: RoutePoint = { kind: 'tp', name: '', lon: e.lngLat.lng, lat: e.lngLat.lat };
-        const r = planRef.current.route;
-        showRoute(map, (drag.insert ? insertPoint : movePoint)(r, drag.index, snap ?? free) ?? r);
-        map.getCanvas().style.cursor = snap ? 'grabbing' : 'not-allowed';
+        moveDrag(e.point, e.lngLat);
         return;
       }
       const ad = aerodromeAt(e.point);
@@ -476,8 +486,46 @@ export default function ForecastMap({
       onPointerRef.current(e.lngLat, ad, airspacesAt(e.point), turnpointAt(e.point));
       drawRubber(e.point, e.lngLat);
     });
+    // touch (phone): taps with a larger reach of the finger, and dragging handled here – the click the browser makes
+    // up after a tap is ignored
+    const TOUCH_PX = 22;
+    let touch: { x: number; y: number; moved: boolean } | null = null;
+    let lastTap = 0;
+    map.on('touchstart', (e) => {
+      if (!planRef.current.planning || e.points.length !== 1) {
+        if (drag) {
+          drag = null;
+          showRoute(map, planRef.current.route);
+        }
+        touch = null;
+        return;
+      }
+      touch = { x: e.point.x, y: e.point.y, moved: false };
+      if (startDrag(e.point, TOUCH_PX)) e.preventDefault(); // the finger moves the point, not the map
+    });
+    map.on('touchmove', (e) => {
+      if (!touch) return;
+      if (Math.hypot(e.point.x - touch.x, e.point.y - touch.y) > 10) touch.moved = true;
+      moveDrag(e.point, e.lngLat, TOUCH_PX);
+    });
+    map.on('touchend', () => {
+      if (!touch) return;
+      const t = touch;
+      touch = null;
+      if (drag?.moved) {
+        endDrag();
+        lastTap = Date.now();
+        return;
+      }
+      drag = null;
+      if (t.moved) return; // the map was panned
+      lastTap = Date.now();
+      const hit = routePointAt(t, TOUCH_PX);
+      if (hit) planRef.current.onRoutePoint(hit.point);
+    });
     map.on('click', (e) => {
       if (swallowClick) return;
+      if (planRef.current.planning && Date.now() - lastTap < 800) return; // already handled as a tap
       if (planRef.current.planning) {
         const hit = routePointAt(e.point);
         if (hit) planRef.current.onRoutePoint(hit.point);
