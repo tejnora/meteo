@@ -218,7 +218,7 @@ export default function Meteogram({ data }: { data: MeteogramData }) {
     panels.push({ ...p, top: y });
     y += p.height + GAP;
   };
-  add({ id: 'clouds', label: 'oblačnost', height: 96, z0: 0, z1: 10000 });
+  add({ id: 'clouds', label: 'oblačnost', height: 96, z0: zLow, z1: 3000 }); // the height of gliding flights
   add({ id: 'precip', label: 'srážky', height: 38 });
   add({ id: 'thermal', label: 'termika', height: 46 });
   add({ id: 'temp', label: 'teplota + stabilita', height: 180, z0: zLow, z1: zHigh });
@@ -237,7 +237,7 @@ export default function Meteogram({ data }: { data: MeteogramData }) {
     };
     return {
       ts,
-      clc: make(P.clouds, 'clc', 100),
+      clc: make(P.clouds, 'clc', 60),
       lapse: make(P.temp, 'lapse', 64),
       t: make(P.temp, 't', 64),
       rh: make(P.wind, 'rh', 64),
@@ -441,7 +441,7 @@ export default function Meteogram({ data }: { data: MeteogramData }) {
             <path key={`cb${h.hour}`} d={cloudGlyph(xOf(h.hour), yOf(pc, h.cloudBase), 0.7)} fill="#fff" stroke="#E4570B" strokeWidth={1.2} />
           ))}
         </g>
-        {heightAxis(pc, 2000)}
+        {heightAxis(pc, 1000)}
         {!data.profiles && <text x={ML + PW / 2} y={pc.top + pc.height / 2} textAnchor="middle" fontSize={12} fill="#fff">profil bude k dispozici po příští aktualizaci předpovědi</text>}
         {frame(pc)}
 
@@ -547,13 +547,14 @@ export default function Meteogram({ data }: { data: MeteogramData }) {
         )}
       </svg>
 
-      <Box sx={{ minHeight: 58, px: 1, py: 0.5, bgcolor: '#F6F7F9', borderRadius: 1, mt: 0.5, position: 'relative', pr: 12 }}>
+      {/* fixed height of three lines, no wrapping: the dialog must not change its size while the pointer moves */}
+      <Box sx={{ height: 66, overflow: 'hidden', px: 1, py: 0.5, bgcolor: '#F6F7F9', borderRadius: 1, mt: 0.5, position: 'relative', pr: 12 }}>
         <Button size="small" onClick={() => setLegend((v) => !v)} sx={{ position: 'absolute', right: 4, top: 4, textTransform: 'none' }}
           endIcon={legend ? <ExpandLessIcon /> : <ExpandMoreIcon />}>
           Legenda
         </Button>
         {readout
-          ? readout.map((l, k) => <Typography key={k} variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>{l}</Typography>)
+          ? readout.map((l, k) => <Typography key={k} variant="body2" noWrap title={l} sx={{ fontVariantNumeric: 'tabular-nums', lineHeight: '19px' }}>{l}</Typography>)
           : <Typography variant="body2" color="text.secondary">Najeďte myší na meteogram pro hodnoty v dané hodině a výšce.</Typography>}
       </Box>
       <Collapse in={legend}><Legend /></Collapse>
