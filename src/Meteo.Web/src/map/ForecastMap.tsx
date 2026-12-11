@@ -9,7 +9,7 @@ import { cssColor, MAP_BACKGROUND } from './colors';
 import { hatchId, hatchImage } from './hatch';
 import { buildSymbolImages, symbolIcon, SYMBOL_ORDER } from './symbols';
 import { thinSymbols, windArrows } from './geometry';
-import { MAPPOINT_COLOR, turnpointImage, turnpointLabel, type TurnpointProps } from './turnpoints';
+import { MAPPOINT_COLOR, MAPPOINT_TRI_PX, turnpointImage, turnpointLabel, turnpointWithLabel, type TurnpointProps } from './turnpoints';
 import { AERODROME_COLORS, buildAerodromeImages, labelImage, type AerodromeCategory, type AerodromeProps } from './aerodromes';
 import type { AirspaceProps } from './airspaces';
 
@@ -192,14 +192,21 @@ const STYLE: StyleSpecification = {
       },
     },
     // general turn points under the aerodromes: from about the size of a region (zoom 8) on; symbols that would collide
-    // are left out by the map (fewer points when zoomed out, all of them close up), names only when zoomed in further
+    // are left out by the map (fewer points when zoomed out, all of them close up); zoomed in further, the triangle and
+    // its name are one image, so they are placed or dropped together (the triangle centre stays on the point)
     {
-      id: 'mappoint', type: 'symbol', source: 'mappoints', minzoom: 8,
-      layout: { 'icon-image': 'mp', 'icon-allow-overlap': false, 'icon-padding': 6, 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 11, 1] },
+      id: 'mappoint', type: 'symbol', source: 'mappoints', minzoom: 8, maxzoom: 9.5,
+      layout: { 'icon-image': 'mp', 'icon-allow-overlap': false, 'icon-padding': 6, 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 9.5, 0.9] },
     },
     {
       id: 'mappoint-label', type: 'symbol', source: 'mappoints', minzoom: 9.5,
-      layout: { 'icon-image': ['concat', 'mpl|', ['to-string', ['get', 'id']]], 'icon-anchor': 'bottom', 'icon-offset': [0, -6], 'icon-allow-overlap': false },
+      layout: {
+        'icon-image': ['concat', 'mpl|', ['to-string', ['get', 'id']]],
+        'icon-anchor': 'bottom',
+        'icon-offset': [0, MAPPOINT_TRI_PX / 2],
+        'icon-allow-overlap': false,
+        'icon-padding': 3,
+      },
     },
     // aerodromes on top: ring with the runway bar turned to its true bearing (rotates with the map)
     {
@@ -275,7 +282,7 @@ export default function ForecastMap({
       for (const { id, data } of [...(await buildSymbolImages(PIXEL_RATIO)), ...(await buildAerodromeImages(PIXEL_RATIO))])
         if (!map.hasImage(id)) map.addImage(id, data, { pixelRatio: PIXEL_RATIO });
       map.addImage('tp', turnpointImage(PIXEL_RATIO), { pixelRatio: PIXEL_RATIO });
-      map.addImage('mp', turnpointImage(PIXEL_RATIO, MAPPOINT_COLOR, 11), { pixelRatio: PIXEL_RATIO });
+      map.addImage('mp', turnpointImage(PIXEL_RATIO, MAPPOINT_COLOR, MAPPOINT_TRI_PX), { pixelRatio: PIXEL_RATIO });
       setReady(true);
     });
     // hatch tiles are created on demand when a layer needs them
@@ -284,7 +291,7 @@ export default function ForecastMap({
       if (kind === 'hatch' && !map.hasImage(id))
         map.addImage(id, hatchImage(color, Number(spacing), dir === 'b', PIXEL_RATIO), { pixelRatio: PIXEL_RATIO });
       const name = kind === 'mpl' ? mapPointNames.current.get(color) : undefined;
-      if (name && !map.hasImage(id)) map.addImage(id, turnpointLabel(name, PIXEL_RATIO, MAPPOINT_COLOR, 10.5), { pixelRatio: PIXEL_RATIO });
+      if (name && !map.hasImage(id)) map.addImage(id, turnpointWithLabel(name, PIXEL_RATIO, MAPPOINT_COLOR, MAPPOINT_TRI_PX, 10.5), { pixelRatio: PIXEL_RATIO });
     });
     // aerodrome under the cursor (within a few pixels): details in the readout
     const aerodromeAt = (p: { x: number; y: number }) =>
@@ -301,7 +308,7 @@ export default function ForecastMap({
     };
     // a turn point of the ridge, otherwise a general one (only those the map shows)
     const turnpointAt = (p: { x: number; y: number }) => {
-      const layers = ['turnpoint', 'mappoint'].filter((l) => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none');
+      const layers = ['turnpoint', 'mappoint', 'mappoint-label'].filter((l) => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none');
       if (layers.length === 0) return null;
       return (map.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]], { layers })[0]?.properties as TurnpointProps | undefined) ?? null;
     };

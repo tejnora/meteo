@@ -14,6 +14,8 @@ export function describeTurnpoint(t: TurnpointProps) {
 export const TURNPOINT_COLOR = '#C2185B';
 /** General turn points of the map (the second .cup file): smaller and in another colour than those of the ridge. */
 export const MAPPOINT_COLOR = '#00695C';
+/** Size of the triangle of a general turn point, in CSS pixels. */
+export const MAPPOINT_TRI_PX = 11;
 
 /** Triangle of a turn point (white edge), as an image. */
 export function turnpointImage(pixelRatio: number, color = TURNPOINT_COLOR, px = 14): ImageData {
@@ -54,5 +56,21 @@ export function turnpointLabel(name: string, pixelRatio: number, color = TURNPOI
   ctx.strokeText(name, pad, canvas.height / 2);
   ctx.fillStyle = color;
   ctx.fillText(name, pad, canvas.height / 2);
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+/**
+ * Triangle with its name above it in one image (triangle centred at the bottom): the map places or drops them
+ * together, so a name never stands without its triangle and a triangle never gets pushed away by a neighbour's name.
+ */
+export function turnpointWithLabel(name: string, pixelRatio: number, color = TURNPOINT_COLOR, triPx = 11, fontPx = 11): ImageData {
+  const tri = turnpointImage(pixelRatio, color, triPx);
+  const label = turnpointLabel(name, pixelRatio, color, fontPx);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(tri.width, label.width);
+  canvas.height = label.height + tri.height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.putImageData(label, Math.round((canvas.width - label.width) / 2), 0);
+  ctx.putImageData(tri, Math.round((canvas.width - tri.width) / 2), label.height);
   return ctx.getImageData(0, 0, canvas.width, canvas.height);
 }
