@@ -86,11 +86,11 @@ public sealed class ForecastOptions
     /// <summary>
     /// Points (lat, lon) with a vertical profile for the meteogram (the aerodromes), asked at the start of every update;
     /// the profile is that of the 5 km cell containing the point. Null or empty = no profiles (nothing more downloaded).
-    /// Per ICON hour about 3 × 17 model-level files (t, qv, clc up to ~4 km above ground) + ps (+ clc above it up to ProfileTop).
+    /// Per ICON hour about 3 × 17 model-level files (t, qv, clc up to ~4 km above ground) + ~9 (clc up to 10 km) + ps.
     /// </summary>
     public Func<IReadOnlyList<(double Lat, double Lon)>>? ProfilePoints { get; init; }
     /// <summary>Profiles reach up to this height (m AMSL): cloud cover only above <see cref="ProfileDetailAgl"/>.</summary>
-    public int ProfileTop { get; init; } = 4_500; // the meteogram shows up to 3000–4500 m (gliding heights)
+    public int ProfileTop { get; init; } = 10_000; // the meteogram cloud panel shows the whole troposphere
     /// <summary>Up to this mean height above ground (m) the profile has temperature, humidity, wind and cloud cover on every wind level.</summary>
     public int ProfileDetailAgl { get; init; } = 4_000;
     /// <summary>Folder for processed 5 km fields (not raw GRIB).</summary>

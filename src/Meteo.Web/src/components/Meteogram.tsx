@@ -218,7 +218,7 @@ export default function Meteogram({ data }: { data: MeteogramData }) {
     panels.push({ ...p, top: y });
     y += p.height + GAP;
   };
-  add({ id: 'clouds', label: 'oblačnost', height: 96, z0: zLow, z1: 3000 }); // the height of gliding flights
+  add({ id: 'clouds', label: 'oblačnost', height: 96, z0: 0, z1: 10000 }); // the whole troposphere: high clouds too
   add({ id: 'precip', label: 'srážky', height: 38 });
   add({ id: 'thermal', label: 'termika', height: 46 });
   add({ id: 'temp', label: 'teplota + stabilita', height: 180, z0: zLow, z1: zHigh });
@@ -237,7 +237,7 @@ export default function Meteogram({ data }: { data: MeteogramData }) {
     };
     return {
       ts,
-      clc: make(P.clouds, 'clc', 60),
+      clc: make(P.clouds, 'clc', 100),
       lapse: make(P.temp, 'lapse', 64),
       t: make(P.temp, 't', 64),
       rh: make(P.wind, 'rh', 64),
@@ -441,7 +441,7 @@ export default function Meteogram({ data }: { data: MeteogramData }) {
             <path key={`cb${h.hour}`} d={cloudGlyph(xOf(h.hour), yOf(pc, h.cloudBase), 0.7)} fill="#fff" stroke="#E4570B" strokeWidth={1.2} />
           ))}
         </g>
-        {heightAxis(pc, 1000)}
+        {heightAxis(pc, 2000)}
         {!data.profiles && <text x={ML + PW / 2} y={pc.top + pc.height / 2} textAnchor="middle" fontSize={12} fill="#fff">profil bude k dispozici po příští aktualizaci předpovědi</text>}
         {frame(pc)}
 
