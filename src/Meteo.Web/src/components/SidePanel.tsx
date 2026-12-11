@@ -22,6 +22,7 @@ export interface DisplayOptions {
   showAerodromes: boolean;
   showAirspaces: boolean;
   showTurnpoints: boolean;
+  showMapPoints: boolean;
 }
 
 interface Props {
@@ -41,6 +42,8 @@ interface Props {
   notices?: AupNotice[];
   /** Turn points exist (entered in the administration): their switch is shown. */
   hasTurnpoints?: boolean;
+  /** General turn points of the map are uploaded (switch shown). */
+  hasMapPoints?: boolean;
 }
 
 const localTime = new Intl.DateTimeFormat('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' });
@@ -76,7 +79,7 @@ function hourInfo(hours: number[]) {
     : `${hours.length} hodin: ${String(hours[0]).padStart(2, '0')}:00–${String(hours[hours.length - 1]).padStart(2, '0')}:00`;
 }
 
-export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree, airspaceNote, airspaceUse, notices, hasTurnpoints }: Props) {
+export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree, airspaceNote, airspaceUse, notices, hasTurnpoints, hasMapPoints }: Props) {
   const { day, hour, hourIndex, layer } = selection;
   const hours = day?.hours ?? [];
   const daily = layer?.daily ?? false;
@@ -254,6 +257,12 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
           <FormControlLabel
             control={<Switch size="small" checked={display.showTurnpoints} onChange={(e) => onDisplayChange({ ...display, showTurnpoints: e.target.checked })} />}
             label="Otočné body pro svah"
+          />
+        )}
+        {hasMapPoints && (
+          <FormControlLabel
+            control={<Switch size="small" checked={display.showMapPoints} onChange={(e) => onDisplayChange({ ...display, showMapPoints: e.target.checked })} />}
+            label="Otočné body (od přiblížení na kraj)"
           />
         )}
         <FormControlLabel

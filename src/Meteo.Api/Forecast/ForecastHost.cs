@@ -20,13 +20,26 @@ public sealed class ForecastHost : IDisposable
     private readonly AdminStore _store;
     private readonly SemaphoreSlim _updateLock = new(1, 1);
     private volatile UpdateState _state = new(false, "", 0, null, null);
-    private long _version;
+    // starts at the time of the server start (seconds), so that a restart (e.g. a new release with changed layers) never
+    // reuses a version – browsers keep layers of one version for an hour (?v= in the URL)
+    private long _version = DateTimeOffset.UtcNow.ToUnixTimeSeconds() * 1000;
 
-    public ForecastHost(BtdbForecastStore forecastStore, AdminStore store, ILogger<ForecastHost> log)
+    public ForecastHost(BtdbForecastStore forecastStore, AdminStore store, MeteoDb db, IConfiguration config, ILogger<ForecastHost> log)
     {
         _log = log;
         _store = store;
-        Service = new ForecastService(new ForecastOptions(), forecastStore);
+        var defaults = new ForecastOptions();
+        var options = new ForecastOptions
+        {
+            // meteogram profiles at the aerodromes known at the start of each update
+            ProfilePoints = () => db.Read(tr => tr.GetRelation<IAerodromeTable>().ListById().Select(a => (a.Lat, a.Lon)).ToList()),
+            // a smaller forecast for test instances (e.g. Forecast:Days=1, Forecast:DayStartHour=10, Forecast:DayEndHour=13)
+            Days = config.GetValue("Forecast:Days", defaults.Days),
+            DayStartHour = config.GetValue("Forecast:DayStartHour", defaults.DayStartHour),
+            DayEndHour = config.GetValue("Forecast:DayEndHour", defaults.DayEndHour),
+            MaxParallelDownloads = config.GetValue("Forecast:MaxParallelDownloads", defaults.MaxParallelDownloads),
+        };
+        Service = new ForecastService(options, forecastStore);
         _baseMap = new Lazy<Task<byte[]>>(() => Task.Run(() => LayerJson.BaseMap(Service.GetRelief(), Service.GetBorders())));
     }
 

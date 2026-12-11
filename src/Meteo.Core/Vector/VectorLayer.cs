@@ -28,7 +28,7 @@ public readonly record struct LayerKind(LayerType Type, int Height = 0)
         LayerType.CloudLow => "Nízká oblačnost",
         LayerType.CloudMid => "Střední oblačnost",
         LayerType.CloudHigh => "Vysoká oblačnost",
-        LayerType.Showers => "Přeháňky",
+        LayerType.Showers => "Srážky, přeháňky a bouřky",
         LayerType.Wind => Height == 0 ? "Vítr 10 m nad zemí" : $"Vítr {Height} m n. m.",
         LayerType.Temperature2m => "Teplota 2 m nad zemí",
         LayerType.PrecipPast => "Srážky za posledních 48 h",

@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { FeatureCollection } from 'geojson';
-import type { BaseMap, ForecastInfo, LayerData, LayerInfo, PointInfo } from './types';
+import type { BaseMap, ForecastInfo, LayerData, LayerInfo, MeteogramData, PointInfo } from './types';
 
 async function getJson<T>(url: string, signal?: AbortSignal, cache?: RequestCache): Promise<T | null> {
   const r = await fetch(url, { signal, cache });
@@ -107,6 +107,15 @@ export function useTurnpoints() {
   });
 }
 
+/** General turn points of the map (second .cup file of the administration). */
+export function useMapPoints() {
+  return useQuery({
+    queryKey: ['mappoints'],
+    queryFn: ({ signal }) => getJson<FeatureCollection>('/api/mappoints', signal, 'no-cache'), // always revalidate (ETag → 304)
+    staleTime: 10 * 60_000,
+  });
+}
+
 /** Aerodromes of the Czech AIP (GeoJSON); refreshed by the server every AIRAC cycle. */
 export function useAerodromes() {
   return useQuery({
@@ -115,5 +124,16 @@ export function useAerodromes() {
     staleTime: 60 * 60_000,
     // right after the server starts the list may still be empty (import running) – ask again shortly
     refetchInterval: (q) => (q.state.data && q.state.data.features.length === 0 ? 30_000 : false),
+  });
+}
+
+/** Meteogram of an aerodrome for a day (null = no forecast for it). */
+export function useMeteogram(icao: string | null, day: string | null, version: number | undefined) {
+  return useQuery({
+    queryKey: ['meteogram', version, icao, day],
+    queryFn: ({ signal }) => getJson<MeteogramData>(`/api/meteogram/${encodeURIComponent(icao!)}?day=${day}&v=${version}`, signal),
+    enabled: icao != null && day != null && version != null,
+    staleTime: Infinity, // one forecast version never changes
+    gcTime: 15 * 60_000,
   });
 }

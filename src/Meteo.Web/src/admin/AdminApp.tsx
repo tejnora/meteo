@@ -68,6 +68,7 @@ export default function AdminApp() {
               <AerodromesCard status={status.data} />
               <AirspacesCard status={status.data} />
               <TurnpointsCard status={status.data} />
+              <TurnpointsCard status={status.data} set="mappoints" />
             </>
           ) : (
             <CircularProgress sx={{ alignSelf: 'center' }} />

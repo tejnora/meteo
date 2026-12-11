@@ -12,10 +12,12 @@ export function describeTurnpoint(t: TurnpointProps) {
 }
 
 export const TURNPOINT_COLOR = '#C2185B';
+/** General turn points of the map (the second .cup file): smaller and in another colour than those of the ridge. */
+export const MAPPOINT_COLOR = '#00695C';
 
 /** Triangle of a turn point (white edge), as an image. */
-export function turnpointImage(pixelRatio: number): ImageData {
-  const size = Math.round(14 * pixelRatio);
+export function turnpointImage(pixelRatio: number, color = TURNPOINT_COLOR, px = 14): ImageData {
+  const size = Math.round(px * pixelRatio);
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d')!;
@@ -29,14 +31,14 @@ export function turnpointImage(pixelRatio: number): ImageData {
   ctx.lineWidth = 2.5 * pixelRatio;
   ctx.strokeStyle = '#FFFFFF';
   ctx.stroke();
-  ctx.fillStyle = TURNPOINT_COLOR;
+  ctx.fillStyle = color;
   ctx.fill();
   return ctx.getImageData(0, 0, size, size);
 }
 
 /** Name with a white halo, as an image (the map style has no font glyphs). */
-export function turnpointLabel(name: string, pixelRatio: number): ImageData {
-  const font = `600 ${11 * pixelRatio}px "Segoe UI", Roboto, Arial, sans-serif`;
+export function turnpointLabel(name: string, pixelRatio: number, color = TURNPOINT_COLOR, fontPx = 11): ImageData {
+  const font = `600 ${fontPx * pixelRatio}px "Segoe UI", Roboto, Arial, sans-serif`;
   const measure = document.createElement('canvas').getContext('2d')!;
   measure.font = font;
   const pad = 3 * pixelRatio;
@@ -50,7 +52,7 @@ export function turnpointLabel(name: string, pixelRatio: number): ImageData {
   ctx.lineWidth = 3 * pixelRatio;
   ctx.strokeStyle = 'rgba(255,255,255,0.92)';
   ctx.strokeText(name, pad, canvas.height / 2);
-  ctx.fillStyle = TURNPOINT_COLOR;
+  ctx.fillStyle = color;
   ctx.fillText(name, pad, canvas.height / 2);
   return ctx.getImageData(0, 0, canvas.width, canvas.height);
 }

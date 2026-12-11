@@ -99,4 +99,32 @@ public class FlightPlanTests
         var layer = new LayerBuilder(new GridDefinition(0, 0, 6000, 2, 2)).BuildFlightPlan(Fields(cover: cover), Elevation(), "");
         Assert.All(layer.Symbols, s => { Assert.Equal(SymbolKind.Cumulus, s.Kind); Assert.Equal(amount, s.Amount); });
     }
+
+    [Fact]
+    public void SoaringWindIsTakenAtTwoThirdsOfTheThermalHeight()
+    {
+        // terrain 400, ceiling 2200 → 400 + 2/3 · 1800 = 1600 m
+        Assert.Equal(1600, LayerBuilder.PlanWindHeight(Fields(ceiling: 2200), 0, 400), 1);
+        // no thermals: 2/3 of 700 m above the terrain
+        Assert.Equal(400 + 700 * 2 / 3f, LayerBuilder.PlanWindHeight(Fields(ceiling: float.NaN), 0, 400), 1);
+
+        var hour = new Meteo.Core.Model.ForecastHour
+        {
+            ValidUtc = DateTime.UtcNow, Model = "ICON-D2", RunUtc = DateTime.UtcNow,
+            Fields = new()
+            {
+                [Meteo.Core.Model.FieldNames.ModelTerrain] = [390],
+                [Meteo.Core.Model.FieldNames.WindU10] = [2], [Meteo.Core.Model.FieldNames.WindV10] = [0],
+                [Meteo.Core.Model.FieldNames.WindU(500)] = [float.NaN], [Meteo.Core.Model.FieldNames.WindV(500)] = [float.NaN], // below the model terrain
+                [Meteo.Core.Model.FieldNames.WindU(1000)] = [6], [Meteo.Core.Model.FieldNames.WindV(1000)] = [0],
+                [Meteo.Core.Model.FieldNames.WindU(1500)] = [10], [Meteo.Core.Model.FieldNames.WindV(1500)] = [4],
+            },
+        };
+        int[] heights = [500, 1000, 1500];
+        Assert.Equal((8f, 2f), LayerBuilder.WindAt(hour, heights, 0, 1250));
+        Assert.Equal((10f, 4f), LayerBuilder.WindAt(hour, heights, 0, 3000)); // above the highest level: held
+        Assert.Equal(2f, LayerBuilder.WindAt(hour, heights, 0, 300)!.Value.U);  // below the 10 m wind
+        var (u, _) = LayerBuilder.WindAt(hour, heights, 0, 700)!.Value;          // between 10 m (400 m) and 1000 m
+        Assert.InRange(u, 3.9f, 4.1f);
+    }
 }

@@ -26,6 +26,8 @@ public sealed class ForecastBuilder
     private readonly IconGrids _grids;
     private readonly ConcurrentDictionary<(string Model, DateTime Run), Task<LatLonGrid>> _soilType = new();
     private PrecipHistory? _history;
+    /// <summary>5 km cells with a meteogram profile (sorted, distinct; empty = none).</summary>
+    private int[] _profileCells = [];
 
     /// <summary>Static (time-invariant) fields are reused for this long, then downloaded again.</summary>
     private static readonly TimeSpan StaticMaxAge = TimeSpan.FromDays(30);
@@ -47,6 +49,7 @@ public sealed class ForecastBuilder
     {
         var now = _utcNow();
         var wanted = WantedValidTimes(now);
+        _profileCells = ProfileCells();
         Report(progress, "Hledám poslední běhy modelů…", 0, 1);
 
         var d2 = _opt.IconD2;
@@ -83,6 +86,8 @@ public sealed class ForecastBuilder
             var mask = plan.Any(p => p.Model == eu) ? null : gap;
             vEu = await GetVerticalAsync(eu, runEu!.Value, mask, ct);
         }
+        // the ICON-EU hours filling the eastern edge need profiles only when a meteogram point lies there
+        bool gapProfiles = gap != null && _profileCells.Any(c => gap[c]);
 
         // rain of the past hours (for the 24 / 48 h sums) up to the start of the newest run; the rest comes from the runs
         _history = new PrecipHistory(_store, _client, _resampler, _grids);
@@ -93,8 +98,9 @@ public sealed class ForecastBuilder
 
         Report(progress, $"Hladiny pro vítr: ICON-D2 {vD2?.NeededLevels.Count ?? 0}, ICON-EU {vEu?.NeededLevels.Count ?? 0}", 0, 1);
         // 12 instantaneous single-level fields + 4 time-averaged/accumulated ones + soil water layers + u,v per level
-        int FilesPerHour(VerticalInfo v) => 16 + Physics.SoilMoisture.LayerTopsCm.Length + 2 * v.NeededLevels.Count + v.SlopeFiles;
-        int total = plan.Sum(p => p.Model == d2 ? FilesPerHour(vD2!) + (gap != null ? FilesPerHour(vEu!) : 0) : FilesPerHour(vEu!));
+        int FilesPerHour(VerticalInfo v, bool profiles = true) =>
+            16 + Physics.SoilMoisture.LayerTopsCm.Length + 2 * v.NeededLevels.Count + v.SlopeFiles + (profiles ? v.ProfileFiles : 0);
+        int total = plan.Sum(p => p.Model == d2 ? FilesPerHour(vD2!) + (gap != null ? FilesPerHour(vEu!, gapProfiles) : 0) : FilesPerHour(vEu!));
         // the first hour of each continuous block also needs the previous step of the 4 averaged fields
         int blocks = plan.Where((p, k) => k == 0 || plan[k - 1].Model != p.Model || plan[k - 1].Lead != p.Model.PreviousLead(p.Lead)).Count();
         total += 4 * blocks * (gap != null ? 2 : 1);
@@ -107,7 +113,7 @@ public sealed class ForecastBuilder
             ct.ThrowIfCancellationRequested();
             var local = TimeZoneInfo.ConvertTimeFromUtc(p.Valid, _opt.TimeZone);
             void Tick() => Report(progress, $"{p.Model.Name} {p.Run:dd.MM. HH}Z +{p.Lead} h → {local:ddd dd.MM. HH:mm}", Interlocked.Increment(ref done), total);
-            var hour = await BuildHourAsync(p.Model, p.Run, p.Lead, p.Valid, p.Model == d2 ? vD2! : vEu!, Tick, ct);
+            var hour = await BuildHourAsync(p.Model, p.Run, p.Lead, p.Valid, p.Model == d2 ? vD2! : vEu!, true, Tick, ct);
 
             if (p.Model == d2 && gap != null)
             {
@@ -115,8 +121,9 @@ public sealed class ForecastBuilder
                 if (eu.HasLead(le))
                 {
                     void TickEu() => Report(progress, $"ICON-EU doplnění okraje → {local:ddd dd.MM. HH:mm}", Interlocked.Increment(ref done), total);
-                    var euHour = await BuildHourAsync(eu, runEu!.Value, le, p.Valid, vEu!, TickEu, ct);
+                    var euHour = await BuildHourAsync(eu, runEu!.Value, le, p.Valid, vEu!, gapProfiles, TickEu, ct);
                     FillGaps(hour, euHour, gap);
+                    MeteogramProfile.FillGaps(hour, euHour, gap);
                 }
             }
             run.Hours.Add(hour);
@@ -130,6 +137,20 @@ public sealed class ForecastBuilder
 
         void Report(IProgress<ForecastProgress>? pr, string msg, int d, int t) =>
             pr?.Report(new ForecastProgress(msg, d, t, _client.BytesDownloaded));
+    }
+
+    /// <summary>Distinct 5 km cells of <see cref="ForecastOptions.ProfilePoints"/> inside the grid.</summary>
+    private int[] ProfileCells()
+    {
+        var g = _opt.Grid;
+        var cells = new SortedSet<int>();
+        foreach (var (lat, lon) in _opt.ProfilePoints?.Invoke() ?? [])
+        {
+            var (x, y) = UtmProjection.Zone33.Forward(lon, lat);
+            int i = (int)Math.Floor((x - g.X0) / g.CellSize), j = (int)Math.Floor((y - g.Y0) / g.CellSize);
+            if (i >= 0 && j >= 0 && i < g.Nx && j < g.Ny) cells.Add(j * g.Nx + i);
+        }
+        return cells.ToArray();
     }
 
     /// <summary>The lead itself if the model publishes it, otherwise the previous published one (3-hourly ICON-EU beyond +78 h).</summary>
@@ -206,6 +227,11 @@ public sealed class ForecastBuilder
         public Dictionary<int, float[]>? SlopeHhl { get; init; } // half level -> height AMSL in full resolution on the slope window
         public List<int> SlopeLevels { get; init; } = new();     // full levels kept on the slope window, from the ground upwards
         public HashSet<int> SlopeTLevels { get; init; } = new(); // of these, the levels with temperature
+        public List<int> ProfileLow { get; init; } = new();      // meteogram: levels with t, qv, clc, u, v (ground upwards)
+        public List<int> ProfileHigh { get; init; } = new();     // meteogram: levels above them with clc only
+        /// <summary>Model-level (and surface pressure) files downloaded per hour only for the meteogram profiles.</summary>
+        public int ProfileFiles => ProfileLow.Count + ProfileHigh.Count == 0 ? 0
+            : 3 * ProfileLow.Count + ProfileHigh.Count + 2 * ProfileLow.Count(l => !NeededLevels.Contains(l)) + 1;
         /// <summary>Model-level files downloaded per hour only for the slope window.</summary>
         public int SlopeFiles => 2 * SlopeLevels.Count(l => !NeededLevels.Contains(l)) + SlopeTLevels.Count;
         public float[] SlopeFullHeight(int level)
@@ -228,6 +254,8 @@ public sealed class ForecastBuilder
     private async Task<VerticalInfo> GetVerticalAsync(IconModel model, DateTime runUtc, bool[]? mask, CancellationToken ct)
     {
         int maxH = _opt.WindHeights.Count > 0 ? _opt.WindHeights.Max() : 0;
+        // the meteogram profiles reach higher than the wind layers
+        if (_profileCells.Length > 0) maxH = Math.Max(maxH, _opt.ProfileTop);
         string key = $"{model.Directory}_hhl_{_opt.Grid.CellSize:0}m_{maxH}{(model.Native ? "_native" : "")}";
         bool wantDetail = _opt.KeepDetail && model.Directory == "icon-d2";
         bool wantSlope = _opt.SlopeForecast && model.Directory == "icon-d2";
@@ -355,10 +383,30 @@ public sealed class ForecastBuilder
             for (int q = 0; q < slopeLevels.Count; q += 2) slopeT.Add(slopeLevels[q]);
             slopeT.Add(slopeLevels[^1]);
         }
+        // meteogram: the wind levels (candidates) up to ProfileDetailAgl above the ground of the profile cells, above them
+        // cloud cover every ~700 m up to ProfileTop
+        var profLow = new List<int>();
+        var profHigh = new List<int>();
+        var pc = _profileCells.Where(Use).ToArray();
+        if (pc.Length > 0)
+        {
+            double MeanAgl(int k) => pc.Average(c => fullHeights[k][c] - ground[c]);
+            profLow.AddRange(candidates.Where(k => MeanAgl(k) <= _opt.ProfileDetailAgl));
+            double last = profLow.Count > 0 ? MeanAgl(profLow[^1]) : 0;
+            int lowest = profLow.Count > 0 ? profLow[^1] : surface;
+            for (int k = lowest - 1; k >= topHalf; k--)
+            {
+                if (MeanAgl(k) - last < 700 && k != topHalf) continue;
+                profHigh.Add(k);
+                last = MeanAgl(k);
+                if (pc.Min(c => fullHeights[k][c]) > _opt.ProfileTop) break;
+            }
+        }
         return new VerticalInfo
         {
             SurfaceHalfLevel = surface, Hhl = hhl, NeededLevels = needed.ToList(), DetailGround = detailGround,
             SlopeHhl = slopeLevels.Count > 0 ? slopeHhl : null, SlopeLevels = slopeLevels, SlopeTLevels = slopeT,
+            ProfileLow = profLow, ProfileHigh = profHigh,
         };
     }
 
@@ -376,8 +424,9 @@ public sealed class ForecastBuilder
 
     // ---- one forecast hour ---------------------------------------------------------------------------
 
+    /// <param name="profiles">Download the meteogram profiles (false for ICON-EU edge hours without a meteogram point there).</param>
     private async Task<ForecastHour> BuildHourAsync(IconModel m, DateTime run, int lead, DateTime valid, VerticalInfo vi,
-        Action tick, CancellationToken ct)
+        bool profiles, Action tick, CancellationToken ct)
     {
         var fields = new ConcurrentDictionary<string, float[]>();
         var raw = new ConcurrentDictionary<string, LatLonGrid>();
@@ -518,6 +567,24 @@ public sealed class ForecastBuilder
         }, ct);
         tasks.Add(soilTask);
 
+        // meteogram profiles: model levels sampled at the profile cells (u, v of the wind levels cut from their downloads)
+        var prof = new ConcurrentDictionary<(string, int), float[]>();
+        var profLow = profiles && _profileCells.Length > 0 ? vi.ProfileLow.ToHashSet() : new HashSet<int>();
+        float[]? ps = null;
+        if (profiles && _profileCells.Length > 0 && vi.ProfileFiles > 0)
+        {
+            var downloads = vi.ProfileLow.SelectMany(l => new[] { ("t", l), ("qv", l), ("clc", l) })
+                .Concat(vi.ProfileLow.Where(l => !vi.NeededLevels.Contains(l)).SelectMany(l => new[] { ("u", l), ("v", l) }))
+                .Concat(vi.ProfileHigh.Select(l => ("clc", l)));
+            foreach (var (cp, lv) in downloads)
+                tasks.Add(Task.Run(async () =>
+                {
+                    prof[(cp, lv)] = _resampler.SampleCells(await _grids.GetAsync(m, run, m.ModelLevelUrl(run, lead, lv, cp), ct), _profileCells);
+                    tick();
+                }, ct));
+            tasks.Add(Single("ps", lead, g => ps = _resampler.SampleCells(g, _profileCells)));
+        }
+
         var ml = new ConcurrentDictionary<(string, int), float[]>();
         // the slope window keeps its levels in full resolution (cut out of the same downloads where possible)
         var slopeWin = vi.SlopeHhl != null ? _slopeWindow : null;
@@ -532,6 +599,7 @@ public sealed class ForecastBuilder
                     var g = await _grids.GetAsync(m, run, m.ModelLevelUrl(run, lead, lv, cp), ct);
                     ml[(cp, lv)] = _resampler.Resample(g);
                     if (slopeLevels.Contains(lv)) slope[(cp, lv)] = slopeWin!.Cut(g);
+                    if (profLow.Contains(lv)) prof[(cp, lv)] = _resampler.SampleCells(g, _profileCells); // true east/north
                     tick();
                 }, ct));
             }
@@ -601,6 +669,15 @@ public sealed class ForecastBuilder
                 vi.Hhl[vi.SurfaceHalfLevel]);
             fields[FieldNames.WindU(h)] = u;
             fields[FieldNames.WindV(h)] = v;
+        }
+
+        if (ps != null)
+        {
+            var levels = vi.ProfileLow.Concat(vi.ProfileHigh).ToList();
+            var cells = _profileCells;
+            var ground = vi.Hhl[vi.SurfaceHalfLevel];
+            MeteogramProfile.Store(fields, cells, levels, lv => { var h = vi.FullHeight(lv); return cells.Select(c => h[c]).ToArray(); },
+                (name, lv) => prof.GetValueOrDefault((name, lv)), cells.Select(c => ground[c]).ToArray(), ps);
         }
 
         // ridge forecast: model levels on the slope window (true east/north wind, as published on the lat/lon grid)

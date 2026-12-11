@@ -55,8 +55,14 @@ public sealed class LayerBuilder
     private VectorLayer Showers(LayerKind kind, ForecastHour hour, string subtitle)
     {
         var layer = new VectorLayer { Title = kind.DisplayName, Subtitle = subtitle, Opacity = 0.85 };
-        var rate = hour.Get(FieldNames.ShowerPrecip);
-        if (rate != null) AddFilledContours(layer, rate, ColorScale.ShowerRate);
+        // colour = all precipitation (in winter it is mostly stratiform rain / snow without showers), hatching = its
+        // convective part (showers), outline = thunderstorms
+        if (hour.Get(FieldNames.Precip) is { } all) AddFilledContours(layer, all, ColorScale.ShowerRate);
+        if (hour.Get(FieldNames.ShowerPrecip) is { } rate)
+        {
+            var g = Contour(rate, 0.1);
+            if (!g.IsEmpty) layer.Polygons.Add(new StyledPolygon(g, null, Value: 0.1, Hatch: ColorScale.ShowerHatch, HatchSpacing: 7));
+        }
         var thunder = hour.Get(FieldNames.Thunder);
         if (thunder != null)
         {
@@ -64,6 +70,7 @@ public sealed class LayerBuilder
             if (!g.IsEmpty) layer.Polygons.Add(new StyledPolygon(g, null, ColorScale.ThunderStroke, 2.5, Dashed: true, Value: 1));
         }
         AddLegend(layer, ColorScale.ShowerRate);
+        layer.Legend.Add(new LegendItem(ColorScale.ShowerHatch, "šrafy /// : přeháňky (konvektivní srážky)"));
         layer.Legend.Add(new LegendItem(ColorScale.ThunderStroke, "bouřky (obrys)"));
         return layer;
     }
@@ -222,8 +229,51 @@ public sealed class LayerBuilder
     /// </summary>
     public static float ExpectedClimb(float quality) => quality > 0 ? 0.51f * quality + 0.56f : 0;
 
-    /// <summary>Combined planning view: thermal quality, cloud symbols, overdevelopment and convergence outlines.</summary>
-    public VectorLayer BuildFlightPlan(Physics.ThermalFields f, float[] elevation, string subtitle)
+    /// <summary>
+    /// Height (m AMSL) of the soaring wind of the planning view: 2/3 of the way from the terrain to the usable thermal
+    /// height (the dry top, or 700 m above the terrain where there are no thermals).
+    /// </summary>
+    public static float PlanWindHeight(Physics.ThermalFields f, int k, float elevation)
+    {
+        float top = float.IsFinite(f.Ceiling[k]) ? f.Ceiling[k] : float.IsFinite(f.Top[k]) ? f.Top[k] : elevation + 700;
+        return elevation + 2f / 3f * Math.Max(0, top - elevation);
+    }
+
+    /// <summary>
+    /// Wind (map oriented, m/s) in the 5 km cell <paramref name="k"/> at a height AMSL: linear between the 10 m wind and
+    /// the wind heights, held constant below the lowest and above the highest. Null without wind data.
+    /// </summary>
+    public static (float U, float V)? WindAt(ForecastHour hour, IReadOnlyList<int> heights, int k, float z)
+    {
+        var levels = new List<(float Z, float U, float V)>();
+        if (hour.Get(FieldNames.WindU10) is { } u10 && hour.Get(FieldNames.WindV10) is { } v10 && float.IsFinite(u10[k]))
+        {
+            float ground = hour.Get(FieldNames.ModelTerrain) is { } hs && float.IsFinite(hs[k]) ? hs[k] : float.NegativeInfinity;
+            if (float.IsFinite(ground)) levels.Add((ground + 10, u10[k], v10[k]));
+        }
+        foreach (var h in heights.Order())
+            if (hour.Get(FieldNames.WindU(h)) is { } u && hour.Get(FieldNames.WindV(h)) is { } v && float.IsFinite(u[k]) && float.IsFinite(v[k])
+                && (levels.Count == 0 || h > levels[^1].Z))
+                levels.Add((h, u[k], v[k]));
+        if (levels.Count == 0) return null;
+        if (z <= levels[0].Z) return (levels[0].U, levels[0].V);
+        for (int q = 1; q < levels.Count; q++)
+            if (z <= levels[q].Z)
+            {
+                var (z0, ua, va) = levels[q - 1];
+                var (z1, ub, vb) = levels[q];
+                float t = (z - z0) / (z1 - z0);
+                return (ua + (ub - ua) * t, va + (vb - va) * t);
+            }
+        return (levels[^1].U, levels[^1].V);
+    }
+
+    /// <summary>
+    /// Combined planning view: thermal quality, cloud symbols, overdevelopment and convergence outlines; with
+    /// <paramref name="hour"/> also wind arrows at 2/3 of the thermal height (<see cref="PlanWindHeight"/>).
+    /// </summary>
+    public VectorLayer BuildFlightPlan(Physics.ThermalFields f, float[] elevation, string subtitle,
+        ForecastHour? hour = null, IReadOnlyList<int>? windHeights = null)
     {
         var g = f.Grid;
         int step = Math.Max(1, (int)Math.Round(SymbolSpacing / g.CellSize));
@@ -318,7 +368,27 @@ public sealed class LayerBuilder
                 layer.Symbols.Add(new MapSymbol(g.X0 + (I + 0.5) * step * g.CellSize, g.Y0 + (J + 0.5) * step * g.CellSize, sk, I, J, a2));
         }
 
+        // soaring wind: arrows on the corners of every eighth symbol window (between the cloud symbols, ~48 km apart – the
+        // user found denser ones covering the map); the wind of the 5 km cell at 2/3 of the thermal height of the 1 km cell
+        // under the arrow
+        if (hour != null && windHeights != null)
+        {
+            const int every = 8;
+            for (int j = every * step; j < g.Ny; j += every * step)
+                for (int i = every * step; i < g.Nx; i += every * step)
+                {
+                    int k = j * g.Nx + i;
+                    if (!float.IsFinite(elevation[k]) || !float.IsFinite(f.WStar[k])) continue;
+                    double x = g.X0 + i * g.CellSize, y = g.Y0 + j * g.CellSize;
+                    int ci = (int)Math.Floor((x - _grid.X0) / _grid.CellSize), cj = (int)Math.Floor((y - _grid.Y0) / _grid.CellSize);
+                    if (ci < 0 || cj < 0 || ci >= _grid.Nx || cj >= _grid.Ny) continue;
+                    if (WindAt(hour, windHeights, cj * _grid.Nx + ci, PlanWindHeight(f, k, elevation[k])) is { } w)
+                        layer.Arrows.Add(new WindArrow(x, y, w.U, w.V));
+                }
+        }
+
         AddLegend(layer, ColorScale.FlightQuality);
+        if (layer.Arrows.Count > 0) layer.Legend.Add(new LegendItem("#202020", "šipky – vítr ve 2/3 výšky termiky (kam fouká)"));
         layer.Legend.Add(new LegendItem(ColorScale.BlueThermalSymbol, "modrý kroužek – bezoblačná termika (bez kumulů)"));
         layer.Legend.Add(new LegendItem(ColorScale.CumulusSymbolFill, "Cu – kumuly: 1 obláček málo, 2 rozptýleně, 3 hodně"));
         layer.Legend.Add(new LegendItem(ColorScale.StratocumulusSymbolFill, "Sc – rozlévání, stínění"));

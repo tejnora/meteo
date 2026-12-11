@@ -9,7 +9,7 @@ import { cssColor, MAP_BACKGROUND } from './colors';
 import { hatchId, hatchImage } from './hatch';
 import { buildSymbolImages, symbolIcon, SYMBOL_ORDER } from './symbols';
 import { thinSymbols, windArrows } from './geometry';
-import { turnpointImage, turnpointLabel, type TurnpointProps } from './turnpoints';
+import { MAPPOINT_COLOR, turnpointImage, turnpointLabel, type TurnpointProps } from './turnpoints';
 import { AERODROME_COLORS, buildAerodromeImages, labelImage, type AerodromeCategory, type AerodromeProps } from './aerodromes';
 import type { AirspaceProps } from './airspaces';
 
@@ -36,7 +36,12 @@ export interface ForecastMapProps {
   /** Turn points from the administration (GeoJSON points), on top of everything. */
   turnpoints: FeatureCollection | null;
   showTurnpoints: boolean;
+  /** General turn points from the administration (second .cup file), on every layer; thinned when zoomed out. */
+  mapPoints: FeatureCollection | null;
+  showMapPoints: boolean;
   onPointer: (pos: LngLat | null, aerodrome: AerodromeProps | null, airspaces: AirspaceProps[], turnpoint: TurnpointProps | null) => void;
+  /** Click (tap) on an aerodrome symbol: its meteogram. */
+  onAerodromeClick: (aerodrome: AerodromeProps) => void;
 }
 
 setWorkerUrl(workerUrl);
@@ -87,6 +92,7 @@ const STYLE: StyleSpecification = {
     aerodromes: { type: 'geojson', data: EMPTY },
     airspaces: { type: 'geojson', data: EMPTY },
     turnpoints: { type: 'geojson', data: EMPTY },
+    mappoints: { type: 'geojson', data: EMPTY },
   },
   layers: [
     { id: 'background', type: 'background', paint: { 'background-color': MAP_BACKGROUND } },
@@ -185,6 +191,16 @@ const STYLE: StyleSpecification = {
         'symbol-sort-key': ['get', 'order'],
       },
     },
+    // general turn points under the aerodromes: from about the size of a region (zoom 8) on; symbols that would collide
+    // are left out by the map (fewer points when zoomed out, all of them close up), names only when zoomed in further
+    {
+      id: 'mappoint', type: 'symbol', source: 'mappoints', minzoom: 8,
+      layout: { 'icon-image': 'mp', 'icon-allow-overlap': false, 'icon-padding': 6, 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 11, 1] },
+    },
+    {
+      id: 'mappoint-label', type: 'symbol', source: 'mappoints', minzoom: 9.5,
+      layout: { 'icon-image': ['concat', 'mpl|', ['to-string', ['get', 'id']]], 'icon-anchor': 'bottom', 'icon-offset': [0, -6], 'icon-allow-overlap': false },
+    },
     // aerodromes on top: ring with the runway bar turned to its true bearing (rotates with the map)
     {
       id: 'aerodrome', type: 'symbol', source: 'aerodromes',
@@ -223,13 +239,17 @@ function setData(map: MlMap, source: string, data: FeatureCollection) {
 }
 
 export default function ForecastMap({
-  baseMap, layer, bounds, innerBounds, showRelief, showBorders, showArrows, aerodromes, showAerodromes, airspaces, showAirspaces, turnpoints, showTurnpoints, onPointer,
+  baseMap, layer, bounds, innerBounds, showRelief, showBorders, showArrows, aerodromes, showAerodromes, airspaces, showAirspaces, turnpoints, showTurnpoints, mapPoints, showMapPoints, onPointer, onAerodromeClick,
 }: ForecastMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
   const [ready, setReady] = useState(false);
   const onPointerRef = useRef(onPointer);
   onPointerRef.current = onPointer;
+  const onAerodromeClickRef = useRef(onAerodromeClick);
+  onAerodromeClickRef.current = onAerodromeClick;
+  // names of the general turn points by id: their label images are made only when the map needs them (thousands of points)
+  const mapPointNames = useRef(new Map<string, string>());
   const layerRef = useRef<LayerData | null>(layer);
   layerRef.current = layer;
 
@@ -255,6 +275,7 @@ export default function ForecastMap({
       for (const { id, data } of [...(await buildSymbolImages(PIXEL_RATIO)), ...(await buildAerodromeImages(PIXEL_RATIO))])
         if (!map.hasImage(id)) map.addImage(id, data, { pixelRatio: PIXEL_RATIO });
       map.addImage('tp', turnpointImage(PIXEL_RATIO), { pixelRatio: PIXEL_RATIO });
+      map.addImage('mp', turnpointImage(PIXEL_RATIO, MAPPOINT_COLOR, 11), { pixelRatio: PIXEL_RATIO });
       setReady(true);
     });
     // hatch tiles are created on demand when a layer needs them
@@ -262,6 +283,8 @@ export default function ForecastMap({
       const [kind, color, spacing, dir] = id.split('|');
       if (kind === 'hatch' && !map.hasImage(id))
         map.addImage(id, hatchImage(color, Number(spacing), dir === 'b', PIXEL_RATIO), { pixelRatio: PIXEL_RATIO });
+      const name = kind === 'mpl' ? mapPointNames.current.get(color) : undefined;
+      if (name && !map.hasImage(id)) map.addImage(id, turnpointLabel(name, PIXEL_RATIO, MAPPOINT_COLOR, 10.5), { pixelRatio: PIXEL_RATIO });
     });
     // aerodrome under the cursor (within a few pixels): details in the readout
     const aerodromeAt = (p: { x: number; y: number }) =>
@@ -276,12 +299,20 @@ export default function ForecastMap({
         .map((f) => f.properties as AirspaceProps)
         .filter((a) => !seen.has(a.name) && !!seen.add(a.name));
     };
-    const turnpointAt = (p: { x: number; y: number }) =>
-      map.getLayer('turnpoint') && map.getLayoutProperty('turnpoint', 'visibility') !== 'none'
-        ? (map.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]], { layers: ['turnpoint'] })[0]?.properties as TurnpointProps | undefined) ?? null
-        : null;
+    // a turn point of the ridge, otherwise a general one (only those the map shows)
+    const turnpointAt = (p: { x: number; y: number }) => {
+      const layers = ['turnpoint', 'mappoint'].filter((l) => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none');
+      if (layers.length === 0) return null;
+      return (map.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]], { layers })[0]?.properties as TurnpointProps | undefined) ?? null;
+    };
     map.on('mousemove', (e) => {
-      onPointerRef.current(e.lngLat, aerodromeAt(e.point), airspacesAt(e.point), turnpointAt(e.point));
+      const ad = aerodromeAt(e.point);
+      map.getCanvas().style.cursor = ad ? 'pointer' : ''; // an aerodrome opens its meteogram
+      onPointerRef.current(e.lngLat, ad, airspacesAt(e.point), turnpointAt(e.point));
+    });
+    map.on('click', (e) => {
+      const ad = aerodromeAt(e.point);
+      if (ad) onAerodromeClickRef.current(ad);
     });
     map.on('mouseout', () => onPointerRef.current(null, null, [], null));
     // arrows and symbol density depend on the zoom
@@ -374,6 +405,18 @@ export default function ForecastMap({
     setData(map, 'turnpoints', turnpoints ?? EMPTY);
   }, [turnpoints, ready]);
 
+  // ---- general turn points (label images are made on demand; old ones are dropped: names may change with the same id) ----
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    for (const id of map.listImages()) if (id.startsWith('mpl|')) map.removeImage(id);
+    mapPointNames.current = new Map((mapPoints?.features ?? []).map((f) => {
+      const t = f.properties as TurnpointProps;
+      return [String(t.id), t.name];
+    }));
+    setData(map, 'mappoints', mapPoints ?? EMPTY);
+  }, [mapPoints, ready]);
+
   // ---- airspaces ----
   useEffect(() => {
     const map = mapRef.current;
@@ -399,7 +442,9 @@ export default function ForecastMap({
     vis('airspace-line', showAirspaces);
     vis('turnpoint', showTurnpoints);
     vis('turnpoint-label', showTurnpoints);
-  }, [showRelief, showBorders, showArrows, showAerodromes, showAirspaces, showTurnpoints, ready]);
+    vis('mappoint', showMapPoints);
+    vis('mappoint-label', showMapPoints);
+  }, [showRelief, showBorders, showArrows, showAerodromes, showAirspaces, showTurnpoints, showMapPoints, ready]);
 
   return <div ref={container} style={{ position: 'absolute', inset: 0 }} />;
 }

@@ -9,7 +9,7 @@ import UploadFileIcon from '@mui/icons-material/UploadFile';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
 import {
   useDeleteAirspaces, useDeleteTurnpoints, useSaveAirspaceHeight, useUploadAirspaces, useUploadTurnpoints,
-  useImportAerodromes, useSaveSchedule, useStartUpdate, type AdminStatus, type UpdateRecord } from './adminApi';
+  useImportAerodromes, useSaveSchedule, useStartUpdate, type AdminStatus, type TurnpointSet, type UpdateRecord } from './adminApi';
 import { formatDateTime, formatDuration, formatRelative } from './format';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -331,18 +331,26 @@ export function AirspacesCard({ status }: { status: AdminStatus }) {
   );
 }
 
-/** Turn points of the ridge forecast from a SeeYou .cup file: just the file (choose, remove). */
-export function TurnpointsCard({ status }: { status: AdminStatus }) {
-  const upload = useUploadTurnpoints();
-  const del = useDeleteTurnpoints();
-  const t = status.turnpoints;
+const TURNPOINT_CARDS = {
+  turnpoints: { title: 'Otočné body pro svah', subheader: 'Soubor SeeYou .cup; body se kreslí na mapě svahu.' },
+  mappoints: {
+    title: 'Otočné body na mapě',
+    subheader: 'Soubor SeeYou .cup; body se kreslí na všech vrstvách od přiblížení na kraj, při oddálení se zředí, názvy až při větším přiblížení.',
+  },
+};
+
+/** Turn points from a SeeYou .cup file (ridge forecast or general map points): just the file (choose, remove). */
+export function TurnpointsCard({ status, set = 'turnpoints' }: { status: AdminStatus; set?: TurnpointSet }) {
+  const upload = useUploadTurnpoints(set);
+  const del = useDeleteTurnpoints(set);
+  const t = set === 'mappoints' ? status.mapPoints : status.turnpoints;
   const error = upload.error ?? del.error;
 
   return (
     <Card>
       <CardHeader
-        title="Otočné body pro svah"
-        subheader="Soubor SeeYou .cup; body se kreslí na mapě svahu."
+        title={TURNPOINT_CARDS[set].title}
+        subheader={TURNPOINT_CARDS[set].subheader}
         action={
           <Button component="label" variant="outlined" startIcon={<UploadFileIcon />} disabled={upload.isPending}>
             Zvolit soubor

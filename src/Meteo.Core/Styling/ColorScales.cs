@@ -3,12 +3,17 @@ namespace Meteo.Core.Styling;
 /// <summary>A stepped colour scale: colour i applies to values &gt;= Levels[i].</summary>
 public sealed record ColorScale(string Title, string Unit, double[] Levels, string[] Colors, string[] Labels)
 {
+    /// <summary>
+    /// Cloud cover like the sky seen from below: the more cloud, the whiter; a clear sky is dark slate (otherwise white
+    /// clouds would not show on the light base map). The first level is below 0 so that the whole grid is filled.
+    /// </summary>
     public static ColorScale Clouds { get; } = new("Oblačnost", "%",
-        new[] { 12.5, 37.5, 62.5, 87.5 },
-        new[] { "#F4F6F8", "#D3D8DE", "#A9B1BA", "#7D8793" },
-        new[] { "FEW ≥ 1/8", "SCT ≥ 3/8", "BKN ≥ 5/8", "OVC ≥ 7/8" });
+        new[] { -1, 12.5, 37.5, 62.5, 87.5 },
+        new[] { "#5E6E7E", "#8592A0", "#AEB8C3", "#D7DDE3", "#FFFFFF" },
+        new[] { "jasno < 1/8", "FEW ≥ 1/8", "SCT ≥ 3/8", "BKN ≥ 5/8", "OVC ≥ 7/8" });
 
-    public static ColorScale ShowerRate { get; } = new("Přeháňky", "mm/h",
+    /// <summary>Precipitation rate of the previous hour (all precipitation; showers are hatched over it).</summary>
+    public static ColorScale ShowerRate { get; } = new("Srážky", "mm/h",
         new[] { 0.1, 0.5, 1, 2, 5, 10 },
         new[] { "#A6D8F7", "#4FA9E8", "#1F6FD1", "#2DB34A", "#F2C318", "#E0412D" },
         new[] { "0,1", "0,5", "1", "2", "5", "≥ 10 mm/h" });
@@ -62,13 +67,13 @@ public sealed record ColorScale(string Title, string Unit, double[] Levels, stri
 
     public static ColorScale Lee { get; } = new("Závětří", "",
         new[] { 0.25, 0.5, 0.75 },
-        new[] { "#D9C4E8", "#B48ED1", "#7B4AAE" },
+        new[] { "#FDD49E", "#FC8D59", "#D7301F" },
         new[] { "slabé", "střední", "silné" });
 
     /// <summary>Convergence in 10⁻⁴ s⁻¹.</summary>
     public static ColorScale Convergence { get; } = new("Konvergence", "10⁻⁴/s",
         new[] { 0.5, 1.0, 2.0 },
-        new[] { "#FDD49E", "#FC8D59", "#D7301F" },
+        new[] { "#D9C4E8", "#B48ED1", "#7B4AAE" },
         new[] { "slabá", "střední", "silná" });
 
     public static ColorScale SolarRadiation { get; } = new("Sluneční energie", "W/m²",
@@ -99,6 +104,8 @@ public sealed record ColorScale(string Title, string Unit, double[] Levels, stri
     public const string SlopeCrest = "#3B2412";
     public const string SlopeDisruptionHatch = "#8E44AD";
     public const string SlopeShowerHatch = "#1F6FD1";
+    /// <summary>Hatching of convective precipitation (showers) over the precipitation fill.</summary>
+    public const string ShowerHatch = "#4A1F7A";
     /// <summary>Ideal track by lift: 0,5–1 / 1–2 / ≥ 2 m/s.</summary>
     public static readonly (double Min, string Color, double Width)[] SlopeTrack =
         [(0.5, "#00A8A8", 3), (1.0, "#007A7A", 4.5), (2.0, "#003D3D", 6)];
@@ -112,8 +119,8 @@ public sealed record ColorScale(string Title, string Unit, double[] Levels, stri
     public const string CumulonimbusSymbolStroke = "#1E232A";
     public const string LightningFill = "#FFD400";
     public const string OverdevelopmentStroke = "#C2185B";
-    public const string ConvergenceStroke = "#D35400";
-    public const string LeeHatch = "#6A3D9A";
+    public const string ConvergenceStroke = "#6A3D9A";
+    public const string LeeHatch = "#D35400";
 
     public const string CumulusFill = "#59FFFFFF";
     public const string CumulusStroke = "#FFFFFF";

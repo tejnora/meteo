@@ -86,6 +86,16 @@ api.MapGet("/point", async (string layer, string day, int hour, double lat, doub
     return Results.Ok(await d.QueryAsync(new DescribePointQuery(kind, date, hour, lat, lon), ct));
 });
 
+// meteogram of an aerodrome for a local day (?v=<forecast version> makes it cacheable like the layers)
+api.MapGet("/meteogram/{icao}", async (string icao, string day, long? v, IDispatcher d, ForecastHost host, HttpContext http, CancellationToken ct) =>
+{
+    if (!TryParseDay(day, out var date)) return Results.BadRequest("day=yyyy-MM-dd");
+    var json = await d.QueryAsync(new GetMeteogramQuery(icao, date), ct);
+    if (json is null) return Results.NotFound();
+    http.Response.Headers.CacheControl = v == host.Version ? "public, max-age=3600" : "no-cache";
+    return Results.Bytes(json, "application/json");
+});
+
 // aerodromes of the Czech AIP (imported in the administration / every AIRAC cycle)
 api.MapGet("/aerodromes", async (IDispatcher d, AerodromeImporter importer, HttpContext http, CancellationToken ct) =>
 {
@@ -108,15 +118,16 @@ api.MapGet("/airspaces", async (IDispatcher d, HttpContext http, CancellationTok
     return Results.Bytes(json, "application/geo+json");
 });
 
-// turn points for flight preparation (entered in the administration)
-api.MapGet("/turnpoints", async (IDispatcher d, HttpContext http, CancellationToken ct) =>
-{
-    var (json, etag) = await d.QueryAsync(new Meteo.Api.Turnpoints.GetTurnpointsQuery(), ct);
-    http.Response.Headers.CacheControl = "no-cache";
-    http.Response.Headers.ETag = etag;
-    if (http.Request.Headers.IfNoneMatch == etag) return Results.StatusCode(StatusCodes.Status304NotModified);
-    return Results.Bytes(json, "application/geo+json");
-});
+// turn points (uploaded in the administration): /turnpoints of the ridge forecast, /mappoints general ones
+foreach (var (path, set) in new[] { ("/turnpoints", Meteo.Api.Turnpoints.TurnpointSet.Slope), ("/mappoints", Meteo.Api.Turnpoints.TurnpointSet.Map) })
+    api.MapGet(path, async (IDispatcher d, HttpContext http, CancellationToken ct) =>
+    {
+        var (json, etag) = await d.QueryAsync(new Meteo.Api.Turnpoints.GetTurnpointsQuery(set), ct);
+        http.Response.Headers.CacheControl = "no-cache";
+        http.Response.Headers.ETag = etag;
+        if (http.Request.Headers.IfNoneMatch == etag) return Results.StatusCode(StatusCodes.Status304NotModified);
+        return Results.Bytes(json, "application/geo+json");
+    });
 
 app.MapAdmin();
 

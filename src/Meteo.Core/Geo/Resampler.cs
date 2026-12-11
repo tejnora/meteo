@@ -58,6 +58,14 @@ public sealed class Resampler
         return dst;
     }
 
+    /// <summary>Bilinear sample at the centres of the given cells only (same values as <see cref="Resample"/> there).</summary>
+    public float[] SampleCells(LatLonGrid src, IReadOnlyList<int> cells)
+    {
+        var dst = new float[cells.Count];
+        for (int q = 0; q < dst.Length; q++) dst[q] = src.Sample(_lon[cells[q]], _lat[cells[q]]);
+        return dst;
+    }
+
     /// <summary>Mean of 3x3 bilinear sub-samples per cell (area average; better for precipitation).</summary>
     public float[] ResampleMean(LatLonGrid src)
     {

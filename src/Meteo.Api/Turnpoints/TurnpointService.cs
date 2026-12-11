@@ -15,14 +15,27 @@ public sealed record Turnpoint(string Name, string? Code, double Lat, double Lon
 public sealed record TurnpointState(
     string? FileName, DateTime? UploadedUtc, string? UploadedBy, IReadOnlyList<Turnpoint> Points, IReadOnlyList<string> Warnings);
 
+/// <summary>The two independent turn point files of the administration.</summary>
+public enum TurnpointSet
+{
+    /// <summary>Turn points of the ridge forecast: shown (all, with names) only on the Slope layers.</summary>
+    Slope,
+    /// <summary>General turn points: shown on every layer, thinned by the map when zoomed out.</summary>
+    Map,
+}
+
 /// <summary>
-/// Turn points from a SeeYou .cup file uploaded in the administration. The file is kept in the database settings;
-/// the map gets the points as GeoJSON.
+/// Turn points from SeeYou .cup files uploaded in the administration (one file per <see cref="TurnpointSet"/>). The files
+/// are kept in the database settings; the map gets the points as GeoJSON.
 /// </summary>
 public sealed partial class TurnpointService(MeteoDb db)
 {
-    public const int MaxFileBytes = 2 * 1024 * 1024, MaxPoints = 2000;
-    private const string TextKey = "turnpoints.text", MetaKey = "turnpoints.meta";
+    public const int MaxFileBytes = 2 * 1024 * 1024;
+
+    public static int MaxPoints(TurnpointSet set) => set == TurnpointSet.Map ? 10_000 : 2000;
+
+    private static (string Text, string Meta) Keys(TurnpointSet set) =>
+        set == TurnpointSet.Map ? ("mappoints.text", "mappoints.meta") : ("turnpoints.text", "turnpoints.meta");
 
     private sealed record Meta(string FileName, DateTime UploadedUtc, string UploadedBy);
     private sealed record Snapshot(Meta? Meta, CupResult Parsed, byte[] GeoJson, string ETag);
@@ -30,23 +43,20 @@ public sealed partial class TurnpointService(MeteoDb db)
 
     private static readonly JsonWriterOptions Writer = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private readonly Lock _lock = new();
-    private Snapshot? _snapshot;
+    private readonly Dictionary<TurnpointSet, Snapshot> _snapshots = new();
 
     static TurnpointService() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-    public TurnpointState State
+    public TurnpointState State(TurnpointSet set)
     {
-        get
-        {
-            var s = Current;
-            return new TurnpointState(s.Meta?.FileName, s.Meta?.UploadedUtc, s.Meta?.UploadedBy, s.Parsed.Points, s.Parsed.Warnings.Take(20).ToList());
-        }
+        var s = Current(set);
+        return new TurnpointState(s.Meta?.FileName, s.Meta?.UploadedUtc, s.Meta?.UploadedBy, s.Parsed.Points, s.Parsed.Warnings.Take(20).ToList());
     }
 
-    public (byte[] Json, string ETag) GeoJson { get { var s = Current; return (s.GeoJson, s.ETag); } }
+    public (byte[] Json, string ETag) GeoJson(TurnpointSet set) { var s = Current(set); return (s.GeoJson, s.ETag); }
 
     /// <summary>Stores a new .cup file (UTF-8, otherwise Windows-1250). Fails if there is no turn point in it.</summary>
-    public TurnpointState Upload(string fileName, byte[] content, string user)
+    public TurnpointState Upload(TurnpointSet set, string fileName, byte[] content, string user)
     {
         if (content.Length == 0) throw new AdminException("Soubor je prázdný.");
         if (content.Length > MaxFileBytes) throw new AdminException($"Soubor je větší než {MaxFileBytes / 1024 / 1024} MB.");
@@ -55,25 +65,27 @@ public sealed partial class TurnpointService(MeteoDb db)
         if (parsed.Points.Count == 0)
             throw new AdminException("V souboru nejsou žádné body ve formátu SeeYou .cup." +
                                      (parsed.Warnings.Count > 0 ? " " + string.Join("; ", parsed.Warnings.Take(3)) : ""));
-        if (parsed.Points.Count > MaxPoints) throw new AdminException($"Soubor má víc než {MaxPoints} bodů.");
+        if (parsed.Points.Count > MaxPoints(set)) throw new AdminException($"Soubor má víc než {MaxPoints(set)} bodů.");
+        var (textKey, metaKey) = Keys(set);
         var meta = new Meta(Path.GetFileName(fileName.Trim()) is { Length: > 0 } n ? n : "otočné body.cup", DateTime.UtcNow, user);
         db.Write(tr =>
         {
-            MeteoDb.SetSetting(tr, TextKey, text);
-            MeteoDb.SetSetting(tr, MetaKey, JsonSerializer.Serialize(meta));
+            MeteoDb.SetSetting(tr, textKey, text);
+            MeteoDb.SetSetting(tr, metaKey, JsonSerializer.Serialize(meta));
         });
-        Invalidate();
-        return State;
+        Invalidate(set);
+        return State(set);
     }
 
-    public void Delete()
+    public void Delete(TurnpointSet set)
     {
+        var (textKey, metaKey) = Keys(set);
         db.Write(tr =>
         {
-            tr.GetRelation<ISettingTable>().RemoveById(TextKey);
-            tr.GetRelation<ISettingTable>().RemoveById(MetaKey);
+            tr.GetRelation<ISettingTable>().RemoveById(textKey);
+            tr.GetRelation<ISettingTable>().RemoveById(metaKey);
         });
-        Invalidate();
+        Invalidate(set);
     }
 
     private static string Decode(byte[] content)
@@ -164,17 +176,25 @@ public sealed partial class TurnpointService(MeteoDb db)
 
     // ---- snapshot --------------------------------------------------------------------------------------
 
-    private void Invalidate() { lock (_lock) _snapshot = null; }
+    private void Invalidate(TurnpointSet set) { lock (_lock) _snapshots.Remove(set); }
 
-    private Snapshot Current { get { lock (_lock) return _snapshot ??= Load(); } }
-
-    private Snapshot Load()
+    private Snapshot Current(TurnpointSet set)
     {
-        var (text, metaJson) = db.Read(tr => (MeteoDb.GetSetting(tr, TextKey), MeteoDb.GetSetting(tr, MetaKey)));
+        lock (_lock)
+        {
+            if (!_snapshots.TryGetValue(set, out var s)) _snapshots[set] = s = Load(set);
+            return s;
+        }
+    }
+
+    private Snapshot Load(TurnpointSet set)
+    {
+        var (textKey, metaKey) = Keys(set);
+        var (text, metaJson) = db.Read(tr => (MeteoDb.GetSetting(tr, textKey), MeteoDb.GetSetting(tr, metaKey)));
         Meta? meta = null;
         try { meta = metaJson is null ? null : JsonSerializer.Deserialize<Meta>(metaJson); } catch (JsonException) { /* older form */ }
         var parsed = text is null || meta is null ? new CupResult([], []) : Parse(text);
-        return new Snapshot(meta, parsed, ToGeoJson(parsed.Points), $"\"tp-{meta?.UploadedUtc.Ticks ?? 0}\"");
+        return new Snapshot(meta, parsed, ToGeoJson(parsed.Points), $"\"{(set == TurnpointSet.Map ? "mp" : "tp")}-{meta?.UploadedUtc.Ticks ?? 0}\"");
     }
 
     internal static byte[] ToGeoJson(IEnumerable<Turnpoint> points)

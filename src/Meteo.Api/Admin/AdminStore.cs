@@ -38,7 +38,8 @@ public sealed partial class AdminStore
     public const string DefaultUser = "admin";
     public const string DefaultPassword = "pass";
     public const int MinPasswordLength = 8;
-    private const int MaxHistory = 100;
+    /// <summary>Update runs kept in the history (older ones are deleted with the next run).</summary>
+    private const int MaxHistory = 10;
     internal const string ScheduleKey = "admin.schedule";
 
     /// <summary>ICON-D2 runs every 3 h and is complete about 1.5 h later.</summary>
@@ -216,7 +217,7 @@ public sealed partial class AdminStore
 
     /// <summary>Newest first.</summary>
     public IReadOnlyList<UpdateRecord> History => _db.Read(tr =>
-        tr.GetRelation<IUpdateHistoryTable>().ListById().Reverse()
+        tr.GetRelation<IUpdateHistoryTable>().ListById().Reverse().Take(MaxHistory) // older rows go with the next run
             .Select(r => new UpdateRecord(Utc(r.StartUtc), Utc(r.EndUtc), r.Ok, r.Error, r.Trigger, r.Models)).ToList());
 
     public void AddHistory(UpdateRecord record) => _db.Write(tr => AddHistory(tr, record));

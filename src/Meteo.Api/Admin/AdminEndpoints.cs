@@ -141,22 +141,25 @@ public static class AdminEndpoints
             return Results.NoContent();
         });
 
-        // the SeeYou .cup file as the raw request body (?name=file name)
-        secured.MapPost("/turnpoints", async (string? name, HttpContext http, IDispatcher d, CancellationToken ct) =>
+        // SeeYou .cup files as the raw request body (?name=file name): /turnpoints of the ridge forecast, /mappoints general
+        foreach (var (path, set) in new[] { ("/turnpoints", TurnpointSet.Slope), ("/mappoints", TurnpointSet.Map) })
         {
-            if (http.Request.ContentLength > TurnpointService.MaxFileBytes)
-                throw new AdminException($"Soubor je větší než {TurnpointService.MaxFileBytes / 1024 / 1024} MB.");
-            using var ms = new MemoryStream();
-            await http.Request.Body.CopyToAsync(ms, ct);
-            if (ms.Length > TurnpointService.MaxFileBytes) throw new AdminException($"Soubor je větší než {TurnpointService.MaxFileBytes / 1024 / 1024} MB.");
-            return Results.Ok(await d.SendAsync(new UploadTurnpointsCommand(name ?? "", ms.ToArray(), http.User.Identity!.Name!), ct));
-        });
+            secured.MapPost(path, async (string? name, HttpContext http, IDispatcher d, CancellationToken ct) =>
+            {
+                if (http.Request.ContentLength > TurnpointService.MaxFileBytes)
+                    throw new AdminException($"Soubor je větší než {TurnpointService.MaxFileBytes / 1024 / 1024} MB.");
+                using var ms = new MemoryStream();
+                await http.Request.Body.CopyToAsync(ms, ct);
+                if (ms.Length > TurnpointService.MaxFileBytes) throw new AdminException($"Soubor je větší než {TurnpointService.MaxFileBytes / 1024 / 1024} MB.");
+                return Results.Ok(await d.SendAsync(new UploadTurnpointsCommand(name ?? "", ms.ToArray(), http.User.Identity!.Name!, set), ct));
+            });
 
-        secured.MapDelete("/turnpoints", async (IDispatcher d, CancellationToken ct) =>
-        {
-            await d.SendAsync(new DeleteTurnpointsCommand(), ct);
-            return Results.NoContent();
-        });
+            secured.MapDelete(path, async (IDispatcher d, CancellationToken ct) =>
+            {
+                await d.SendAsync(new DeleteTurnpointsCommand(set), ct);
+                return Results.NoContent();
+            });
+        }
 
         secured.MapPut("/schedule", async (ScheduleRequest req, IDispatcher d, CancellationToken ct) =>
         {

@@ -86,3 +86,52 @@ export interface PointInfo {
   lon: number;
   text: string | null;
 }
+
+/** Vertical profile of one hour (GET /api/meteogram/{icao}); null = not available at that level. */
+export interface MeteogramLevels {
+  z: number[]; // m AMSL, from the ground upwards
+  t: (number | null)[]; // °C
+  rh: (number | null)[]; // %
+  clc: (number | null)[]; // cloud cover %
+  u: (number | null)[]; // m/s towards true east
+  v: (number | null)[]; // m/s towards true north
+}
+
+export interface MeteogramHour {
+  hour: number; // local hour
+  model: string;
+  runUtc: string;
+  modelTerrain: number | null;
+  levels: MeteogramLevels;
+  t2m: number | null;
+  td2m: number | null;
+  precip: number | null; // mm/h, previous hour
+  shower: number | null;
+  thunder: number | null;
+  cloudLow: number | null;
+  cloudMid: number | null;
+  cloudHigh: number | null;
+  u10: number | null;
+  v10: number | null;
+  wStar: number | null;
+  thermalTop: number | null;
+  cloudBase: number | null;
+  ceiling: number | null;
+  cumulusCover: number | null;
+  quality: number | null;
+  climb: number | null;
+  overdevelopment: number | null;
+  storm: number | null;
+  terrain: number | null;
+}
+
+export interface MeteogramData {
+  icao: string;
+  name: string;
+  elevationM?: number;
+  lat: number;
+  lon: number;
+  day: string;
+  profiles: boolean;
+  hours: MeteogramHour[];
+}

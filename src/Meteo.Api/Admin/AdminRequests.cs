@@ -25,6 +25,7 @@ public sealed record AdminStatusDto(
     AerodromeImportState Aerodromes,
     AirspaceState Airspaces,
     Meteo.Api.Turnpoints.TurnpointState Turnpoints,
+    Meteo.Api.Turnpoints.TurnpointState MapPoints,
     string Version);
 
 public sealed record UpdateRecordDto(DateTime StartUtc, DateTime EndUtc, double DurationSeconds, bool Ok, string? Error, string Trigger, string? Models)
@@ -103,7 +104,8 @@ internal sealed class AdminHandlers(AdminStore store, ForecastHost host, Aerodro
             tz.Id,
             aerodromes.State,
             airspaces.State,
-            turnpoints.State,
+            turnpoints.State(Meteo.Api.Turnpoints.TurnpointSet.Slope),
+            turnpoints.State(Meteo.Api.Turnpoints.TurnpointSet.Map),
             AppInfo.Version));
     }
 }

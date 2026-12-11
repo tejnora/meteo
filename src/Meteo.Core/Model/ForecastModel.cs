@@ -83,6 +83,16 @@ public sealed class ForecastOptions
     /// (<see cref="SlopeSite"/>): about 10 more model-level files per ICON-D2 hour.
     /// </summary>
     public bool SlopeForecast { get; init; } = true;
+    /// <summary>
+    /// Points (lat, lon) with a vertical profile for the meteogram (the aerodromes), asked at the start of every update;
+    /// the profile is that of the 5 km cell containing the point. Null or empty = no profiles (nothing more downloaded).
+    /// Per ICON hour about 3 × 17 model-level files (t, qv, clc up to ~4 km above ground) + ~9 (clc up to 10 km) + ps.
+    /// </summary>
+    public Func<IReadOnlyList<(double Lat, double Lon)>>? ProfilePoints { get; init; }
+    /// <summary>Profiles reach up to this height (m AMSL): cloud cover only above <see cref="ProfileDetailAgl"/>.</summary>
+    public int ProfileTop { get; init; } = 10_000;
+    /// <summary>Up to this mean height above ground (m) the profile has temperature, humidity, wind and cloud cover on every wind level.</summary>
+    public int ProfileDetailAgl { get; init; } = 4_000;
     /// <summary>Folder for processed 5 km fields (not raw GRIB).</summary>
     public string CacheDirectory { get; init; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Meteo", "cache");

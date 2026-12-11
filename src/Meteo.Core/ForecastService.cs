@@ -135,7 +135,8 @@ public sealed class ForecastService : IDisposable
                     subtitle + (sh is null ? "" : $" · vítr u hřebene {WindText(sh.URef, sh.VRef)}, N² {sh.N2 * 1e4:0.0}·10⁻⁴ s⁻²"));
             }
             if (kind.Type == LayerType.FlightPlan)
-                return _layers.BuildFlightPlan(GetThermal(hour), _thermal.Value.Surface.Elevation, subtitle + " · 1 km");
+                return _layers.BuildFlightPlan(GetThermal(hour), _thermal.Value.Surface.Elevation, subtitle + " · 1 km",
+                    hour, Current?.WindHeights ?? Options.WindHeights);
             if (kind.IsThermal) return _layers.BuildThermal(kind, GetThermal(hour), subtitle + " · 1 km");
             return _layers.Build(kind, hour, subtitle);
         });
@@ -231,10 +232,11 @@ public sealed class ForecastService : IDisposable
                     (v >= 1 ? " – mokrá, slunce nejdřív odpařuje" : v >= 0.7 ? " – vlhká" : v >= 0.4 ? "" : " – suchá"));
             case LayerType.Showers:
             {
-                var rate = Field(FieldNames.ShowerPrecip, v => $"přeháňky {v:0.0} mm/h");
-                var all = Field(FieldNames.Precip, v => $"srážky celkem {v:0.0} mm/h");
+                var all = Field(FieldNames.Precip, v => $"srážky {v:0.0} mm/h");
+                if (all is null) return null;
+                var shower = hour.Get(FieldNames.ShowerPrecip) is { } s && s[k] >= 0.05f ? " (přeháňky)" : "";
                 var th = hour.Get(FieldNames.Thunder) is { } t && t[k] > 0 ? ", bouřka" : "";
-                return $"{rate}, {all}{th}";
+                return $"{all}{shower}{th}";
             }
             case LayerType.Wind:
             {
@@ -280,7 +282,7 @@ public sealed class ForecastService : IDisposable
         string common = $"W* {f.WStar[k]:0.0} m/s · {ceil} · {terrain}";
         return kind.Type switch
         {
-            LayerType.FlightPlan => DescribePlan(f, k, x, y, surf.Elevation[k], common),
+            LayerType.FlightPlan => DescribePlan(f, k, x, y, surf.Elevation[k], common) + PlanWind(hour, f, k, x, y, surf.Elevation[k]),
             LayerType.Overdevelopment => $"přerůstání {f.Overdevelopment[k] * 100:0} % · {common}",
             LayerType.Spreading => $"rozlití {f.Spreading[k] * 100:0} % · {common}",
             LayerType.Lee => $"závětří {f.Lee[k] * 100:0} % · {common}",
@@ -289,6 +291,18 @@ public sealed class ForecastService : IDisposable
                                         $" · sklon {Math.Acos(Math.Clamp(surf.NormalU[k], -1, 1)) * 180 / Math.PI:0}° · {terrain}",
             _ => $"{common} · tok tepla {f.HeatFlux[k]:0} W/m²",
         };
+    }
+
+    /// <summary>" · vítr ve 2/3 termiky (1450 m) 20 km/h z 270°" of the planning view.</summary>
+    private string PlanWind(ForecastHour hour, Physics.ThermalFields f, int k, double x, double y, float elevation)
+    {
+        var g = Options.Grid;
+        int i = (int)Math.Floor((x - g.X0) / g.CellSize), j = (int)Math.Floor((y - g.Y0) / g.CellSize);
+        if (i < 0 || j < 0 || i >= g.Nx || j >= g.Ny || !float.IsFinite(elevation)) return "";
+        float z = LayerBuilder.PlanWindHeight(f, k, elevation);
+        return LayerBuilder.WindAt(hour, Current?.WindHeights ?? Options.WindHeights, j * g.Nx + i, z) is { } w
+            ? $" · vítr ve 2/3 termiky ({Math.Round(z / 50) * 50:0} m) {WindText(w.U, w.V)}"
+            : "";
     }
 
     private static string DescribePlan(Physics.ThermalFields f, int k, double x, double y, float elev, string common)
@@ -325,6 +339,55 @@ public sealed class ForecastService : IDisposable
         if (i < 0 || j < 0 || i >= g.Nx || j >= g.Ny) return "";
         float c = f.Convergence[j * g.Nx + i];
         return float.IsFinite(c) ? $"konvergence {c * 1e4:0.0}·10⁻⁴/s" : "";
+    }
+
+    /// <summary>
+    /// Meteogram of a point (WGS84) for a local day: the vertical profile of its 5 km cell (when the point was among
+    /// <see cref="ForecastOptions.ProfilePoints"/> at the last update), surface values of that cell and the thermals of its
+    /// 1 km cell. Null when the point is outside the grid or the day has no forecast.
+    /// </summary>
+    public IReadOnlyList<MeteogramHour>? GetMeteogram(double lat, double lon, DateOnly day)
+    {
+        var g = Options.Grid;
+        var (x, y) = UtmProjection.Zone33.Forward(lon, lat);
+        int i = (int)Math.Floor((x - g.X0) / g.CellSize), j = (int)Math.Floor((y - g.Y0) / g.CellSize);
+        var hours = GetHours(day);
+        if (i < 0 || j < 0 || i >= g.Nx || j >= g.Ny || hours.Count == 0) return null;
+        int k = j * g.Nx + i;
+        var tg = _thermal.Value.Grid;
+        int ti = (int)Math.Floor((x - tg.X0) / tg.CellSize), tj = (int)Math.Floor((y - tg.Y0) / tg.CellSize);
+        int tk = ti >= 0 && tj >= 0 && ti < tg.Nx && tj < tg.Ny ? tj * tg.Nx + ti : -1;
+
+        var res = new List<MeteogramHour>();
+        foreach (var h in hours)
+        {
+            var hour = GetHour(day, h)!;
+            float F(string name) => hour.Get(name) is { } f && f.Length == g.Nx * g.Ny ? f[k] : float.NaN;
+            var mh = new MeteogramHour
+            {
+                ValidUtc = hour.ValidUtc, LocalHour = h, Model = hour.Model, RunUtc = hour.RunUtc,
+                ModelTerrain = F(FieldNames.ModelTerrain), Levels = MeteogramProfile.Read(hour, k) ?? [],
+                Temperature2m = F(FieldNames.Temperature2m), Dewpoint2m = F(FieldNames.Dewpoint2m),
+                Precip = F(FieldNames.Precip), Shower = F(FieldNames.ShowerPrecip), Thunder = F(FieldNames.Thunder),
+                CloudLow = F(FieldNames.CloudLow), CloudMid = F(FieldNames.CloudMid), CloudHigh = F(FieldNames.CloudHigh),
+                Wind10U = F(FieldNames.WindU10), Wind10V = F(FieldNames.WindV10),
+            };
+            if (tk >= 0)
+            {
+                var t = GetThermal(hour);
+                float elev = _thermal.Value.Surface.Elevation[tk];
+                float q = LayerBuilder.FlightQualityAt(t, tk, elev);
+                float At(float[] a) => a.Length > tk ? a[tk] : float.NaN;
+                mh = mh with
+                {
+                    WStar = t.WStar[tk], ThermalTop = t.Top[tk], CloudBase = t.CloudBase[tk], Ceiling = t.Ceiling[tk],
+                    CumulusCover = At(t.CumulusCover), Quality = q, Climb = LayerBuilder.ExpectedClimb(q),
+                    Overdevelopment = t.Overdevelopment[tk], Storm = At(t.Storm), Terrain = elev,
+                };
+            }
+            res.Add(mh);
+        }
+        return res;
     }
 
     public VectorLayer GetRelief() => _relief.Value;

@@ -3,7 +3,7 @@ import { Box, Drawer, Fab, LinearProgress, useMediaQuery, useTheme } from '@mui/
 import MenuIcon from '@mui/icons-material/Menu';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LngLat } from 'maplibre-gl';
-import { fetchPoint, prefetchHours, useAerodromes, useAirspaces, useBaseMap, useForecast, useLayer, useTurnpoints, type LayerRequest } from './api/client';
+import { fetchPoint, prefetchHours, useAerodromes, useAirspaces, useBaseMap, useForecast, useLayer, useMapPoints, useTurnpoints, type LayerRequest } from './api/client';
 import { describeTurnpoint, type TurnpointProps } from './map/turnpoints';
 import { describeAerodrome, type AerodromeProps } from './map/aerodromes';
 import { describeAirspaces, pragueToUtc, withState, type AirspaceProps } from './map/airspaces';
@@ -15,6 +15,8 @@ import { useLayerTree } from './useLayerTree';
 import SidePanel, { type DisplayOptions } from './components/SidePanel';
 import { HourArrows, Legend, LegendButton, PointerInfo, TitleBox } from './components/MapOverlays';
 import StatusBar from './components/StatusBar';
+
+const MeteogramDialog = lazy(() => import('./components/MeteogramDialog'));
 
 // MapLibre is the biggest part of the bundle – load it as its own chunk, in parallel with the UI
 const ForecastMap = lazy(() => import('./map/ForecastMap'));
@@ -30,7 +32,7 @@ export default function App() {
   const wide = useMediaQuery(theme.breakpoints.up('md'));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const legend = useLegendOpen(wide);
-  const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true, showAerodromes: true, showAirspaces: true, showTurnpoints: true });
+  const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true, showAerodromes: true, showAirspaces: true, showTurnpoints: true, showMapPoints: true });
 
   const forecast = useForecast();
   const info = forecast.data;
@@ -38,6 +40,8 @@ export default function App() {
   const aerodromes = useAerodromes();
   const airspaces = useAirspaces();
   const turnpoints = useTurnpoints();
+  const mapPoints = useMapPoints();
+  const hasMapPoints = (mapPoints.data?.features.length ?? 0) > 0;
   const airspaceUse = useAirspaceUse();
   const selection = useSelection(info);
   const { collapsed, toggle: toggleGroup } = useCollapsedGroups();
@@ -144,6 +148,15 @@ export default function App() {
     };
   }, [pointer, layerInfo, day, hour]);
 
+  // meteogram of a clicked aerodrome; its day starts at the day of the map and can be switched in the dialog
+  const [meteogram, setMeteogram] = useState<{ aerodrome: AerodromeProps; day: string } | null>(null);
+  const dayRef = useRef(day);
+  dayRef.current = day;
+  const onAerodromeClick = useCallback((ad: AerodromeProps) => {
+    const d = dayRef.current?.date;
+    if (d) setMeteogram({ aerodrome: ad, day: d });
+  }, []);
+
   const onExport = layerData && layerInfo && day
     ? () => {
         const blob = new Blob([JSON.stringify(layerData.features)], { type: 'application/geo+json' });
@@ -162,6 +175,7 @@ export default function App() {
       airspaceUse={hasAirspaces && display.showAirspaces ? airspaceUse : null}
       notices={display.showAirspaces ? notices : undefined}
       hasTurnpoints={hasTurnpoints}
+      hasMapPoints={hasMapPoints}
     />
   );
   const error = forecast.error?.message ?? layer.error?.message ?? baseMap.error?.message ?? null;
@@ -194,7 +208,10 @@ export default function App() {
             showAirspaces={display.showAirspaces}
             turnpoints={turnpoints.data ?? null}
             showTurnpoints={hasTurnpoints && display.showTurnpoints}
+            mapPoints={mapPoints.data ?? null}
+            showMapPoints={hasMapPoints && display.showMapPoints}
             onPointer={onPointer}
+            onAerodromeClick={onAerodromeClick}
           />
           </Suspense>
           {(layer.isFetching || baseMap.isLoading) && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0 }} />}
@@ -219,6 +236,18 @@ ${aerodromeText}` : pointerText} />
         </Box>
       </Box>
       <StatusBar info={info} error={error} />
+      {meteogram && (
+        <Suspense fallback={null}>
+          <MeteogramDialog
+            aerodrome={meteogram.aerodrome}
+            days={info?.days ?? []}
+            day={meteogram.day}
+            version={info?.version}
+            onDayChange={(d) => setMeteogram((m) => (m ? { ...m, day: d } : m))}
+            onClose={() => setMeteogram(null)}
+          />
+        </Suspense>
+      )}
     </Box>
   );
 }
