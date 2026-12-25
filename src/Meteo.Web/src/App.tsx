@@ -8,15 +8,16 @@ import { describeTurnpoint, type TurnpointProps } from './map/turnpoints';
 import { describeAerodrome, type AerodromeProps } from './map/aerodromes';
 import { describeAirspaces, pragueToUtc, withState, type AirspaceProps } from './map/airspaces';
 import { noticesAt, useAirspaceUse } from './api/aup';
-import { useSelection } from './useSelection';
+import { isSliceGroup, sliceHeight, useSelection } from './useSelection';
 import { useCollapsedGroups } from './useCollapsedGroups';
 import { useLegendOpen } from './useLegendOpen';
 import { useLayerTree } from './useLayerTree';
 import SidePanel, { type DisplayOptions } from './components/SidePanel';
-import { Crosshair, CrosshairInfo, HourArrows, Legend, LegendButton, PointerInfo, TitleBox } from './components/MapOverlays';
+import { Crosshair, CrosshairInfo, HeightArrows, HourArrows, Legend, LegendButton, OfflineNote, PointerInfo, TitleBox } from './components/MapOverlays';
 import StatusBar from './components/StatusBar';
 import RoutePanel from './components/RoutePanel';
 import { useRoute } from './route/useRoute';
+import { useBrowserOnline } from './pwa';
 
 const MeteogramDialog = lazy(() => import('./components/MeteogramDialog'));
 
@@ -42,6 +43,9 @@ export default function App() {
 
   const forecast = useForecast();
   const info = forecast.data;
+  // offline (no network, or the service worker answered with its stored copy): only what is stored can be shown
+  const browserOnline = useBrowserOnline();
+  const offline = !browserOnline || !!info?.offline;
   const baseMap = useBaseMap();
   const aerodromes = useAerodromes();
   const airspaces = useAirspaces();
@@ -53,6 +57,12 @@ export default function App() {
   const { collapsed, toggle: toggleGroup } = useCollapsedGroups();
   const tree = useLayerTree(info?.layers, selection, collapsed, toggleGroup);
   const { day, hour, layer: layerInfo } = selection;
+  // ridge forecast: slices at different heights – on a phone the height is changed with ▲/▼ on the map
+  const slices = useMemo(() => {
+    const group = (info?.layers ?? []).filter((l) => l.group === layerInfo?.group);
+    return layerInfo && isSliceGroup(group) ? [...group].sort((a, b) => sliceHeight(a) - sliceHeight(b)) : null;
+  }, [info?.layers, layerInfo]);
+  const sliceIndex = slices && layerInfo ? slices.findIndex((l) => l.id === layerInfo.id) : -1;
   // turn points belong to the ridge forecast: only on its layers
   const hasTurnpoints = (turnpoints.data?.features.length ?? 0) > 0 && /^Slope-/.test(layerInfo?.id ?? '');
   // planned route between aerodromes and turn points (the last one kept in a cookie), shown on every layer;
@@ -94,7 +104,7 @@ export default function App() {
   // quickly stepping through layers or heights does not start loads that would be thrown away at once
   const shownLoaded = layer.isSuccess && !layer.isPlaceholderData;
   useEffect(() => {
-    if (!request || !day || !shownLoaded) return;
+    if (!request || !day || !shownLoaded || offline) return;
     let stop = () => {};
     const timer = window.setTimeout(() => {
       stop = prefetchHours(client, request, day.hours);
@@ -104,7 +114,7 @@ export default function App() {
       stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestKey, shownLoaded]);
+  }, [requestKey, shownLoaded, offline]);
 
   // ←/→ = hour (or collapse/expand a group header), ↑/↓ = move in the layer tree (not while a slider or text field has the focus – they use the arrows themselves)
   useEffect(() => {
@@ -202,10 +212,18 @@ export default function App() {
       routePanel={<RoutePanel state={route} />}
     />
   );
-  const error = forecast.error?.message ?? layer.error?.message ?? baseMap.error?.message ?? null;
+  // offline, a layer that was not downloaded before is not an error: a note on the map says so
+  const layerMissingOffline = offline && layer.isError;
+  const error = offline ? null : forecast.error?.message ?? layer.error?.message ?? baseMap.error?.message ?? null;
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100dvh' }}>
+    // safe area of phones (notch, home bar; the page reaches under them: viewport-fit=cover)
+    <Box
+      sx={{
+        display: 'flex', flexDirection: 'column', height: '100dvh', boxSizing: 'border-box',
+        pt: 'env(safe-area-inset-top)', pb: 'env(safe-area-inset-bottom)', pl: 'env(safe-area-inset-left)', pr: 'env(safe-area-inset-right)',
+      }}
+    >
       <Box sx={{ display: 'flex', flex: 1, minHeight: 0 }}>
         <Drawer
           variant={wide ? 'permanent' : 'temporary'}
@@ -248,6 +266,7 @@ export default function App() {
           </Suspense>
           {(layer.isFetching || baseMap.isLoading) && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0 }} />}
           <TitleBox layer={layerData} />
+          {layerMissingOffline && <OfflineNote />}
           {/* the legend is toggled by the "i" button (remembered in a cookie; closed on a phone by default) */}
           {legend.open && <Legend layer={layerData} bottom={crosshair ? infoHeight : 0} />}
           {(layerData?.legend.length ?? 0) > 0 && <LegendButton open={legend.open} onToggle={legend.toggle} bottom={crosshair ? infoHeight : 0} />}
@@ -256,6 +275,15 @@ export default function App() {
               canBack={selection.hourIndex > 0}
               canForward={selection.hourIndex < day.hours.length - 1}
               onStep={selection.step}
+            />
+          )}
+          {!wide && slices && sliceIndex >= 0 && (
+            <HeightArrows
+              height={sliceHeight(slices[sliceIndex])}
+              canUp={sliceIndex < slices.length - 1}
+              canDown={sliceIndex > 0}
+              onStep={(d) => selection.setLayer(slices[sliceIndex + d].id)}
+              bottom={crosshair ? infoHeight : 0}
             />
           )}
           {crosshair ? (

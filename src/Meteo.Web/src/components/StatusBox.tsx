@@ -5,6 +5,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 const TONES = {
   normal: { border: 'divider', bg: 'background.paper', text: undefined },
   warning: { border: 'warning.light', bg: 'rgba(237,108,2,0.08)', text: undefined },
+  offline: { border: '#E6C200', bg: 'rgba(255,214,0,0.16)', text: undefined },
   error: { border: 'error.light', bg: 'rgba(211,47,47,0.08)', text: 'error.dark' },
 } as const;
 

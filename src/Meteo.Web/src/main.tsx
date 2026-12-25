@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { CssBaseline, ThemeProvider, createTheme } from '@mui/material';
 import { csCZ } from '@mui/material/locale';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { startPwa } from './pwa';
 
 const theme = createTheme(
   {
@@ -23,6 +24,7 @@ const theme = createTheme(
 const isAdmin = /^\/admin(\/|$)/.test(window.location.pathname);
 const Page = isAdmin ? lazy(() => import('./admin/AdminApp')) : lazy(() => import('./App'));
 if (isAdmin) document.title = 'Meteo ČR – správa';
+else startPwa(); // installed app and offline use: only the map, not the administration
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },

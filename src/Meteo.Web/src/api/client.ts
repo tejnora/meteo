@@ -9,12 +9,21 @@ async function getJson<T>(url: string, signal?: AbortSignal, cache?: RequestCach
   return (await r.json()) as T;
 }
 
-/** Forecast overview; polled more often while the server is updating. */
+/**
+ * Forecast overview (the version of the data): polled more often while the server is updating, and asked again when
+ * the app comes back to the foreground. Offline the service worker answers with its stored copy (X-Meteo-Offline).
+ */
 export function useForecast() {
   return useQuery({
     queryKey: ['forecast'],
-    queryFn: ({ signal }) => getJson<ForecastInfo>('/api/forecast', signal),
+    queryFn: async ({ signal }) => {
+      const r = await fetch('/api/forecast', { signal });
+      if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+      const info = (await r.json()) as ForecastInfo;
+      return r.headers.get('X-Meteo-Offline') ? { ...info, offline: true } : info;
+    },
     refetchInterval: (q) => (q.state.data?.update.running ? 3000 : 60_000),
+    refetchOnWindowFocus: true,
   });
 }
 

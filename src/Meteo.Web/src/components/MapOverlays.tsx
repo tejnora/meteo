@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef } from 'react';
 import { Box, IconButton, Paper, Typography } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
+import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import type { LayerData } from '../api/types';
 import { cssColor } from '../map/colors';
@@ -159,6 +161,17 @@ export function CrosshairInfo({ text, onHeight }: { text: string; onHeight: (px:
   );
 }
 
+/** Offline and the selected layer / hour was not downloaded before. */
+export function OfflineNote() {
+  return (
+    <Paper elevation={2} sx={{ ...overlay, top: 96, left: '50%', transform: 'translateX(-50%)', width: 'max-content', bgcolor: 'rgba(255,236,150,0.95)' }}>
+      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+        Offline – tato vrstva není stažená
+      </Typography>
+    </Paper>
+  );
+}
+
 const arrowSx = {
   position: 'absolute',
   top: '50%',
@@ -181,6 +194,26 @@ export function HourArrows({ canBack, canForward, onStep }: { canBack: boolean; 
       </IconButton>
       <IconButton aria-label="Další hodina" disabled={!canForward} onClick={() => onStep(1)} sx={{ ...arrowSx, right: 4 }}>
         <ChevronRightIcon sx={{ fontSize: 40 }} />
+      </IconButton>
+    </>
+  );
+}
+
+/**
+ * Semi-transparent higher / lower buttons for the height of the ridge slice (touch screens without ↑/↓): in the middle
+ * at the top (below the title) and at the bottom (above the crosshair readout, bottom = its height).
+ */
+export function HeightArrows({ height, canUp, canDown, onStep, bottom = 0 }: {
+  height: number; canUp: boolean; canDown: boolean; onStep: (delta: 1 | -1) => void; bottom?: number;
+}) {
+  const sx = { ...arrowSx, left: '50%', transform: 'translateX(-50%)', width: 64, height: 44 } as const;
+  return (
+    <>
+      <IconButton aria-label={`Výš (řez ${height} m n. m.)`} disabled={!canUp} onClick={() => onStep(1)} sx={{ ...sx, top: 100 }}>
+        <KeyboardArrowUpIcon sx={{ fontSize: 40 }} />
+      </IconButton>
+      <IconButton aria-label={`Níž (řez ${height} m n. m.)`} disabled={!canDown} onClick={() => onStep(-1)} sx={{ ...sx, top: 'auto', bottom: 10 + bottom }}>
+        <KeyboardArrowDownIcon sx={{ fontSize: 40 }} />
       </IconButton>
     </>
   );

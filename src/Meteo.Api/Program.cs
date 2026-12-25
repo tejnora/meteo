@@ -49,7 +49,19 @@ var app = builder.Build();
 
 app.UseResponseCompression();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+var staticFiles = new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        // files of the build have the hash of their content in the name; the page, the service worker and the manifest
+        // must be revalidated every time, otherwise a new release would reach the installed app late
+        var path = ctx.Context.Request.Path.Value ?? "";
+        ctx.Context.Response.Headers.CacheControl = path.StartsWith("/assets/", StringComparison.Ordinal)
+            ? "public, max-age=31536000, immutable"
+            : "no-cache";
+    },
+};
+app.UseStaticFiles(staticFiles);
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -62,9 +74,13 @@ api.MapGet("/forecast", (IDispatcher d, HttpContext http, CancellationToken ct) 
     return d.QueryAsync(new GetForecastInfoQuery(), ct);
 });
 
+// the base map is built into the server: it changes only with a new release (ETag = the build of the server)
+var baseMapEtag = $"\"{typeof(Program).Assembly.ManifestModule.ModuleVersionId:N}\"";
 api.MapGet("/basemap", async (IDispatcher d, HttpContext http, CancellationToken ct) =>
 {
-    http.Response.Headers.CacheControl = "public, max-age=86400";
+    http.Response.Headers.CacheControl = "no-cache";
+    http.Response.Headers.ETag = baseMapEtag;
+    if (http.Request.Headers.IfNoneMatch == baseMapEtag) return Results.StatusCode(StatusCodes.Status304NotModified);
     return Results.Bytes(await d.QueryAsync(new GetBaseMapQuery(), ct), "application/json");
 });
 
@@ -133,7 +149,7 @@ app.MapAdmin();
 
 // unknown API paths are 404, everything else is the single-page client (/, /admin, …)
 app.MapFallback("/api/{**rest}", () => Results.NotFound());
-app.MapFallbackToFile("index.html");
+app.MapFallbackToFile("index.html", staticFiles);
 app.Run();
 
 static bool TryParseDay(string s, out DateOnly day) =>

@@ -32,6 +32,8 @@ export interface ForecastInfo {
   innerBounds: [number, number, number, number]; // largest lon/lat box inside the (skewed) UTM grid
   update: UpdateState;
   appVersion: string; // server version (release tag)
+  /** Client only: the server could not be reached, this is the copy stored by the service worker. */
+  offline?: boolean;
 }
 
 export interface LegendItem {

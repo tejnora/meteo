@@ -1,0 +1,17 @@
+{
+  "name": "Meteo ČR – plachtařská předpověď",
+  "short_name": "Meteo",
+  "description": "Plachtařská předpověď pro Česko: termika, oblačnost, vítr a srážky.",
+  "lang": "cs",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#DCE6EE",
+  "theme_color": "#2D67A4",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

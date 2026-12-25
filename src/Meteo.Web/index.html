@@ -2,8 +2,17 @@
 <html lang="cs">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover: the page reaches under the notch and the home bar; the app keeps to the safe area itself -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#2D67A4" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- installed app (PWA): Android from the manifest, iPhone from the apple-* tags -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Meteo" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Meteo ČR – plachtařská předpověď</title>
   </head>
   <body>
