@@ -17,7 +17,8 @@ import { Crosshair, CrosshairInfo, HeightArrows, HourArrows, Legend, LegendButto
 import StatusBar from './components/StatusBar';
 import RoutePanel from './components/RoutePanel';
 import { useRoute } from './route/useRoute';
-import { useBrowserOnline } from './pwa';
+import { installed, useBrowserOnline } from './pwa';
+import OfflineDownload from './components/OfflineDownload';
 
 const MeteogramDialog = lazy(() => import('./components/MeteogramDialog'));
 
@@ -190,26 +191,16 @@ export default function App() {
     if (d) setMeteogram({ aerodrome: ad, day: d });
   }, []);
 
-  const onExport = layerData && layerInfo && day
-    ? () => {
-        const blob = new Blob([JSON.stringify(layerData.features)], { type: 'application/geo+json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `${layerInfo.id}_${day.date.replaceAll('-', '')}${layerInfo.daily ? '' : `_${String(hour).padStart(2, '0')}`}.geojson`;
-        a.click();
-        URL.revokeObjectURL(a.href);
-      }
-    : null;
-
   const panel = (
     <SidePanel
-      info={info} selection={selection} display={display} onDisplayChange={setDisplay} onExport={onExport}
+      info={info} selection={selection} display={display} onDisplayChange={setDisplay}
       collapsed={collapsed} tree={tree} airspaceNote={display.showAirspaces ? aupNote : null}
       airspaceUse={hasAirspaces && display.showAirspaces ? airspaceUse : null}
       notices={display.showAirspaces ? notices : undefined}
       hasTurnpoints={hasTurnpoints}
       hasMapPoints={hasMapPoints}
       routePanel={<RoutePanel state={route} />}
+      offlinePanel={installed && info ? <OfflineDownload info={info} day={day ?? null} aerodromes={aerodromes.data ?? null} offline={offline} /> : null}
     />
   );
   // offline, a layer that was not downloaded before is not an error: a note on the map says so

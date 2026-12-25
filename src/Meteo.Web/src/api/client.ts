@@ -42,12 +42,22 @@ export interface LayerRequest {
   hour: number;
 }
 
+/** URL of a layer; a whole-day layer always with hour 12 (one stored copy, also offline). */
+export function layerUrl({ version, layer, day, hour }: LayerRequest) {
+  return `/api/layers/${layer.id}?day=${day}&hour=${layer.daily ? 12 : hour}&v=${version}`;
+}
+
+/** URL of the meteogram of an aerodrome for a day. */
+export function meteogramUrl(icao: string, day: string, version: number) {
+  return `/api/meteogram/${encodeURIComponent(icao)}?day=${day}&v=${version}`;
+}
+
 function layerOptions({ version, layer, day, hour }: LayerRequest) {
   const h = layer.daily ? -1 : hour; // one cached copy for whole-day layers
   return {
     queryKey: ['layer', version, layer.id, day, h],
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      getJson<LayerData>(`/api/layers/${layer.id}?day=${day}&hour=${hour}&v=${version}`, signal),
+      getJson<LayerData>(layerUrl({ version, layer, day, hour }), signal),
     staleTime: Infinity, // a layer of one forecast version never changes
     gcTime: 15 * 60_000,
   };
@@ -140,7 +150,7 @@ export function useAerodromes() {
 export function useMeteogram(icao: string | null, day: string | null, version: number | undefined) {
   return useQuery({
     queryKey: ['meteogram', version, icao, day],
-    queryFn: ({ signal }) => getJson<MeteogramData>(`/api/meteogram/${encodeURIComponent(icao!)}?day=${day}&v=${version}`, signal),
+    queryFn: ({ signal }) => getJson<MeteogramData>(meteogramUrl(icao!, day!, version!), signal),
     enabled: icao != null && day != null && version != null,
     staleTime: Infinity, // one forecast version never changes
     gcTime: 15 * 60_000,

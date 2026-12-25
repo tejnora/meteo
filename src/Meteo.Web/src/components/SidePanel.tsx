@@ -1,12 +1,11 @@
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import {
-  Box, Button, Chip, Collapse, FormControlLabel, IconButton, List, ListItemButton, ListItemText, Slider, Stack,
+  Box, Chip, Collapse, FormControlLabel, IconButton, List, ListItemButton, ListItemText, Slider, Stack,
   Switch, Tooltip, Typography,
 } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import DownloadIcon from '@mui/icons-material/Download';
 import type { ForecastInfo } from '../api/types';
 import { groupLayers, isSliceGroup, sliceHeight, sliceRepresentative, type Selection } from '../useSelection';
 import type { useLayerTree } from '../useLayerTree';
@@ -30,7 +29,6 @@ interface Props {
   selection: Selection;
   display: DisplayOptions;
   onDisplayChange: (d: DisplayOptions) => void;
-  onExport: (() => void) | null;
   /** Collapsed layer groups and the keyboard/mouse handling of the layer tree. */
   collapsed: ReadonlySet<string>;
   tree: ReturnType<typeof useLayerTree>;
@@ -46,6 +44,8 @@ interface Props {
   hasMapPoints?: boolean;
   /** The planned route (a collapsible box under the state boxes). */
   routePanel?: ReactNode;
+  /** Installed app: downloading the selected day for offline use. */
+  offlinePanel?: ReactNode;
 }
 
 const localTime = new Intl.DateTimeFormat('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' });
@@ -81,7 +81,7 @@ function hourInfo(hours: number[]) {
     : `${hours.length} hodin: ${String(hours[0]).padStart(2, '0')}:00–${String(hours[hours.length - 1]).padStart(2, '0')}:00`;
 }
 
-export default function SidePanel({ info, selection, display, onDisplayChange, onExport, collapsed, tree, airspaceNote, airspaceUse, notices, hasTurnpoints, hasMapPoints, routePanel }: Props) {
+export default function SidePanel({ info, selection, display, onDisplayChange, collapsed, tree, airspaceNote, airspaceUse, notices, hasTurnpoints, hasMapPoints, routePanel, offlinePanel }: Props) {
   const { day, hour, hourIndex, layer } = selection;
   const hours = day?.hours ?? [];
   const daily = layer?.daily ?? false;
@@ -291,9 +291,7 @@ export default function SidePanel({ info, selection, display, onDisplayChange, o
         )}
       </Stack>
 
-      <Button variant="outlined" size="small" startIcon={<DownloadIcon />} sx={{ mt: 2 }} disabled={!onExport} onClick={() => onExport?.()}>
-        Stáhnout vrstvu (GeoJSON)
-      </Button>
+      {offlinePanel}
 
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 2 }}>
         Kolečko myši = zoom, tažení = posun, ←/→ = hodina, ↑/↓ = vrstva (u svahu výška řezu); na skupině ←/→ = sbalit/rozbalit.

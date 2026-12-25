@@ -2,9 +2,10 @@
 // BUILD (changes with every build) and PRECACHE (the files of the build: scripts, styles, icons).
 //
 // - The app itself (index.html and the files of the build) is stored at installation, so it also starts offline.
-// - Forecast data are stored only when the app asks for them (nothing is downloaded in advance):
-//   layers and meteograms carry the forecast version in their URL (v=…) and never change – from the cache;
-//   when /api/forecast reports a new version, those of the older versions are deleted.
+// - Forecast data are stored only when the app asks for them (the app downloads a whole day only on request):
+//   layers and meteograms carry the forecast version in their URL (v=…) and never change – from the cache.
+//   An older version of the same layer, day and hour is deleted only once the new one is stored, so offline there is
+//   always the last downloaded one (served when the exact version is missing); days no longer forecast are deleted.
 // - Aerodromes, airspaces, turn points and the base map are revalidated with their ETag (304 = nothing downloaded).
 // - Offline, /api/forecast answers with the stored copy and the header X-Meteo-Offline: 1 (the app shows "offline").
 // - The administration (/admin, /api/admin) and the values under the cursor (/api/point) are never stored.
@@ -75,7 +76,7 @@ async function forecast(req) {
     if (res.ok) {
       await cache.put('/api/forecast', res.clone());
       const info = await res.clone().json().catch(() => null);
-      if (info && typeof info.version === 'number') await dropOldVersions(cache, info.version);
+      if (info && Array.isArray(info.days)) await dropPastDays(cache, info.days.map((d) => d.date));
     }
     return res;
   } catch {
@@ -87,25 +88,53 @@ async function forecast(req) {
   }
 }
 
-/** Layers and meteograms of the other forecast versions are not needed any more. */
-async function dropOldVersions(cache, version) {
+/** Layers and meteograms of days the forecast no longer has (past days). */
+async function dropPastDays(cache, days) {
   for (const key of await cache.keys()) {
-    const v = new URL(key.url).searchParams.get('v');
-    if (v != null && Number(v) !== version) await cache.delete(key);
+    const day = new URL(key.url).searchParams.get('day');
+    if (day != null && !days.includes(day)) await cache.delete(key);
   }
 }
 
+/** The same request without its forecast version: layer / meteogram, day and hour. */
+function withoutVersion(url) {
+  const u = new URL(url);
+  u.searchParams.delete('v');
+  u.searchParams.sort();
+  return u.pathname + '?' + u.searchParams;
+}
+
+/** Stored copies of the same layer, day and hour in other forecast versions. */
+async function otherVersions(cache, req) {
+  const key = withoutVersion(req.url);
+  const v = new URL(req.url).searchParams.get('v');
+  return (await cache.keys()).filter((k) => withoutVersion(k.url) === key && new URL(k.url).searchParams.get('v') !== v);
+}
+
 /**
- * A layer or meteogram of one forecast version never changes: from the cache, otherwise downloaded and stored.
- * Not stored when the server marks it "no-cache": the URL names an older version than the server has, so the answer
- * holds the data of the current version – stored under the old URL it would be wrong.
+ * A layer or meteogram of one forecast version never changes: from the cache, otherwise downloaded and stored (then
+ * its older versions are deleted). Not stored when the server marks it "no-cache": the URL names an older version than
+ * the server has, so the answer holds the data of the current version – stored under the old URL it would be wrong.
+ * Unreachable server: the last downloaded version of the same layer, day and hour, if there is one.
  */
 async function versioned(req) {
   const cache = await caches.open(DATA);
   const hit = await cache.match(req);
   if (hit) return hit;
-  const res = await fetch(req);
-  if (res.ok && !/no-cache|no-store/.test(res.headers.get('Cache-Control') ?? '')) await cache.put(req, res.clone());
+  let res;
+  try {
+    res = await fetch(req);
+  } catch (e) {
+    if (req.signal?.aborted) throw e;
+    const older = (await otherVersions(cache, req)).sort((a, b) => Number(new URL(b.url).searchParams.get('v')) - Number(new URL(a.url).searchParams.get('v')))[0];
+    const copy = older && (await cache.match(older));
+    if (copy) return copy;
+    throw e;
+  }
+  if (res.ok && !/no-cache|no-store/.test(res.headers.get('Cache-Control') ?? '')) {
+    await cache.put(req, res.clone());
+    for (const old of await otherVersions(cache, req)) await cache.delete(old);
+  }
   return res;
 }
 
