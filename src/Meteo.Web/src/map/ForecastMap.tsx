@@ -492,18 +492,22 @@ export default function ForecastMap({
       if (!crosshairRef.current) onPointerRef.current(e.lngLat, ad, airspacesAt(e.point), turnpointAt(e.point));
       drawRubber(e.point, e.lngLat);
     });
-    // crosshair (touch screen): the centre of the map, only for the forecast value (no aerodromes or airspaces);
-    // reported only when it moved – each report asks the server for the value
+    // crosshair (touch screen): the centre of the map; reported while the map moves and once the data under it are
+    // drawn (aerodromes, airspaces), only when something changed – each report asks the server for the forecast value
     let lastCentre = '';
     const reportCentre = () => {
       if (!crosshairRef.current) return;
       const { clientWidth: w, clientHeight: h } = map.getContainer();
       if (!w || !h) return;
-      const pos = map.unproject([w / 2, h / 2]);
-      const key = `${pos.lng.toFixed(4)}|${pos.lat.toFixed(4)}`;
+      const p = { x: w / 2, y: h / 2 };
+      const pos = map.unproject([p.x, p.y]);
+      const ad = aerodromeAt(p);
+      const spaces = airspacesAt(p);
+      const tp = turnpointAt(p);
+      const key = [pos.lng.toFixed(4), pos.lat.toFixed(4), ad?.icao, tp?.name, ...spaces.map((a) => a.name)].join('|');
       if (key === lastCentre) return;
       lastCentre = key;
-      onPointerRef.current(pos, null, [], null);
+      onPointerRef.current(pos, ad, spaces, tp);
     };
     updateCrosshair.current = () => {
       lastCentre = '';
@@ -517,6 +521,7 @@ export default function ForecastMap({
     });
     map.on('moveend', reportCentre);
     map.on('resize', reportCentre);
+    map.on('idle', reportCentre);
     // touch (phone): taps with a larger reach of the finger, and dragging handled here – the click the browser makes
     // up after a tap is ignored
     const TOUCH_PX = 22;
