@@ -99,7 +99,7 @@ public sealed class ForecastBuilder
         Report(progress, $"Hladiny pro vítr: ICON-D2 {vD2?.NeededLevels.Count ?? 0}, ICON-EU {vEu?.NeededLevels.Count ?? 0}", 0, 1);
         // 12 instantaneous single-level fields + 4 time-averaged/accumulated ones + soil water layers + u,v per level
         int FilesPerHour(VerticalInfo v, bool profiles = true) =>
-            16 + Physics.SoilMoisture.LayerTopsCm.Length + 2 * v.NeededLevels.Count + v.SlopeFiles + (profiles ? v.ProfileFiles : 0);
+            17 + Physics.SoilMoisture.LayerTopsCm.Length + 2 * v.NeededLevels.Count + v.SlopeFiles + (profiles ? v.ProfileFiles : 0);
         int total = plan.Sum(p => p.Model == d2 ? FilesPerHour(vD2!) + (gap != null ? FilesPerHour(vEu!, gapProfiles) : 0) : FilesPerHour(vEu!));
         // the first hour of each continuous block also needs the previous step of the 4 averaged fields
         int blocks = plan.Where((p, k) => k == 0 || plan[k - 1].Model != p.Model || plan[k - 1].Lead != p.Model.PreviousLead(p.Lead)).Count();
@@ -448,11 +448,34 @@ public sealed class ForecastBuilder
             tick();
         }
 
+        async Task Optional(bool wanted, Func<Task> download)
+        {
+            if (!wanted)
+            {
+                tick();
+                return;
+            }
+            try { await download(); }
+            catch (Exception) when (!ct.IsCancellationRequested) { tick(); }
+        }
+
         var tasks = new List<Task>
         {
             Single("clcl", lead, g => { fields[FieldNames.CloudLow] = _resampler.ResampleMean(g); Detail(FieldNames.CloudLow, g, Same); }),
             Single("clcm", lead, g => fields[FieldNames.CloudMid] = _resampler.ResampleMean(g)),
             Single("clch", lead, g => fields[FieldNames.CloudHigh] = _resampler.ResampleMean(g)),
+            // ceiling: 16 000 m and more = no such cloud; a 5 km cell has a ceiling when at least 3 of its 9 sub-samples do.
+            // Optional: without it only the cloud base layer is missing, the update must not fail because of it
+            // (not in the archive of the regular grid at all – used only for validation, which does not need it)
+            Optional(m.ArchiveRoot is null, () => Single("ceiling", lead, g =>
+            {
+                static bool Has(float v) => v < 15000;
+                var mean = _resampler.ResampleMeanWhere(g, Has);
+                var frac = _resampler.ResampleFraction(g, Has);
+                for (int k = 0; k < mean.Length; k++)
+                    if (!(frac[k] >= 0.3f)) mean[k] = float.NaN;
+                fields[FieldNames.Ceiling] = mean;
+            })),
             Single("u_10m", lead, g => fields[FieldNames.WindU10] = _resampler.Resample(g)),
             Single("v_10m", lead, g => fields[FieldNames.WindV10] = _resampler.Resample(g)),
             Single("t_2m", lead, g => { fields[FieldNames.Temperature2m] = KelvinToCelsius(_resampler.ResampleMean(g)); Detail(FieldNames.Temperature2m, g, Celsius); }),

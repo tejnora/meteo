@@ -27,6 +27,7 @@ public static class LayerCatalog
     public static (string Name, string Group) Describe(LayerKind k) => k.Type switch
     {
         LayerType.CloudTotal => ("Celková", "Oblačnost"),
+        LayerType.CloudBase => ("Min. výška oblačnosti", "Oblačnost"),
         LayerType.CloudLow => ("Nízká", "Oblačnost"),
         LayerType.CloudMid => ("Střední", "Oblačnost"),
         LayerType.CloudHigh => ("Vysoká", "Oblačnost"),

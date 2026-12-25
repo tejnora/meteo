@@ -97,7 +97,7 @@ public sealed class ForecastService : IDisposable
         .Concat(new[]
         {
             new LayerKind(LayerType.SolarRadiation), new LayerKind(LayerType.SolarDaily),
-            LayerKind.CloudTotal, LayerKind.CloudLow, LayerKind.CloudMid, LayerKind.CloudHigh, LayerKind.Showers, LayerKind.PrecipPast, LayerKind.SoilMoisture, LayerKind.Temperature2m, LayerKind.Wind(0),
+            LayerKind.CloudTotal, LayerKind.CloudBase, LayerKind.CloudLow, LayerKind.CloudMid, LayerKind.CloudHigh, LayerKind.Showers, LayerKind.PrecipPast, LayerKind.SoilMoisture, LayerKind.Temperature2m, LayerKind.Wind(0),
         })
         .Concat((Current?.WindHeights ?? Options.WindHeights).Select(LayerKind.Wind))
         .ToList();
@@ -215,9 +215,23 @@ public sealed class ForecastService : IDisposable
             return f is null || !float.IsFinite(f[k]) ? null : fmt(f[k]);
         }
 
+        // base of the cloud ≥ 5/8 above the model terrain and above sea level
+        string? Base()
+        {
+            if (Vector.LayerBuilder.CloudBaseAboveGround(hour) is not { } agl || !float.IsFinite(agl[k])) return null;
+            var amsl = hour.Get(FieldNames.Ceiling)![k];
+            return agl[k] < 1 ? $"základna oblačnosti na zemi (v oblacích / mlha, {amsl:0} m n. m.)" : $"základna oblačnosti {agl[k]:0} m nad terénem ({amsl:0} m n. m.)";
+        }
+
         switch (kind.Type)
         {
-            case LayerType.CloudLow: return Field(FieldNames.CloudLow, v => $"{v:0} %");
+            case LayerType.CloudLow:
+            {
+                var low = Field(FieldNames.CloudLow, v => $"{v:0} %");
+                return low is null || Base() is not { } b ? low : $"{low} · {b}";
+            }
+            case LayerType.CloudBase:
+                return Vector.LayerBuilder.CloudBaseAboveGround(hour) is null ? null : Base() ?? "oblačnost pod 5/8 (bez souvislé základny)";
             case LayerType.CloudMid: return Field(FieldNames.CloudMid, v => $"{v:0} %");
             case LayerType.CloudHigh: return Field(FieldNames.CloudHigh, v => $"{v:0} %");
             case LayerType.CloudTotal:

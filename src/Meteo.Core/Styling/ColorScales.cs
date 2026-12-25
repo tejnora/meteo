@@ -12,6 +12,12 @@ public sealed record ColorScale(string Title, string Unit, double[] Levels, stri
         new[] { "#5E6E7E", "#8592A0", "#AEB8C3", "#D7DDE3", "#FFFFFF" },
         new[] { "jasno < 1/8", "FEW ≥ 1/8", "SCT ≥ 3/8", "BKN ≥ 5/8", "OVC ≥ 7/8" });
 
+    /// <summary>Cloud base above the ground (≥ 5/8): the lower, the more dangerous – red in cloud and fog.</summary>
+    public static ColorScale CloudBase { get; } = new("Základna oblačnosti", "m nad terénem",
+        new double[] { -1, 100, 300, 600, 1000, 1500, 2500 },
+        new[] { "#B71C1C", "#E64A19", "#F9A825", "#D4E157", "#7CB342", "#4FC3F7", "#BBDEFB" },
+        new[] { "< 100 m – v oblacích / mlha", "100–300 m", "300–600 m", "600–1000 m", "1000–1500 m", "1500–2500 m", "≥ 2500 m" });
+
     /// <summary>Precipitation rate of the previous hour (all precipitation; showers are hatched over it).</summary>
     public static ColorScale ShowerRate { get; } = new("Srážky", "mm/h",
         new[] { 0.1, 0.5, 1, 2, 5, 10 },

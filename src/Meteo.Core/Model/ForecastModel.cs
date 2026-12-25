@@ -8,6 +8,8 @@ public static class FieldNames
     public const string CloudLow = "clcl";     // %
     public const string CloudMid = "clcm";     // %
     public const string CloudHigh = "clch";    // %
+    /// <summary>m AMSL, base of the lowest cloud layer covering more than half of the sky (model CEILING, ≥ 5/8); NaN = none.</summary>
+    public const string Ceiling = "ceiling";
     public const string Precip = "prec";       // mm/h (previous hour)
     public const string ShowerPrecip = "shower"; // mm/h where weather is convective (showers / thunder)
     public const string Thunder = "thunder";   // 0..1 fraction of sub-samples with thunderstorm

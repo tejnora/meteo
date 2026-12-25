@@ -25,10 +25,23 @@ export function TitleBox({ layer }: { layer: LayerData | null }) {
       </Typography>
       {layer.subtitle && (
         <Typography variant="body2" color="text.secondary">
-          {layer.subtitle}
+          <BoldTime text={layer.subtitle} />
         </Typography>
       )}
     </Paper>
+  );
+}
+
+/** The first time of day in the text ("13:00") in bold, so that the hour of the map is easy to find. */
+function BoldTime({ text }: { text: string }) {
+  const m = /\b\d{1,2}:\d{2}\b/.exec(text);
+  if (!m) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, m.index)}
+      <Box component="b" sx={{ fontWeight: 700, color: 'text.primary' }}>{m[0]}</Box>
+      {text.slice(m.index + m[0].length)}
+    </>
   );
 }
 

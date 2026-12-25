@@ -28,6 +28,7 @@ public sealed class LayerBuilder
         LayerType.CloudMid => Clouds(kind, hour.Get(FieldNames.CloudMid), subtitle),
         LayerType.CloudHigh => Clouds(kind, hour.Get(FieldNames.CloudHigh), subtitle),
         LayerType.CloudTotal => Clouds(kind, TotalCloud(hour), subtitle),
+        LayerType.CloudBase => CloudBase(kind, CloudBaseAboveGround(hour), subtitle),
         LayerType.Showers => Showers(kind, hour, subtitle),
         LayerType.Wind => Wind(kind, hour, subtitle),
         LayerType.Temperature2m => Temperature(kind, hour.Get(FieldNames.Temperature2m), subtitle),
@@ -59,6 +60,30 @@ public sealed class LayerBuilder
             total[k] = known ? (float)(100 * (1 - clear)) : float.NaN;
         }
         return total;
+    }
+
+    /// <summary>
+    /// Base of the lowest cloud covering more than half of the sky (m above the model terrain, 0 when the terrain reaches
+    /// into it); NaN = no such cloud. Null when the forecast was made before the ceiling was downloaded.
+    /// </summary>
+    public static float[]? CloudBaseAboveGround(ForecastHour hour)
+    {
+        if (hour.Get(FieldNames.Ceiling) is not { } ceiling || hour.Get(FieldNames.ModelTerrain) is not { } ground || ground.Length != ceiling.Length)
+            return null;
+        var agl = new float[ceiling.Length];
+        for (int k = 0; k < agl.Length; k++)
+            agl[k] = float.IsFinite(ceiling[k]) && float.IsFinite(ground[k]) ? Math.Max(0, ceiling[k] - ground[k]) : float.NaN;
+        return agl;
+    }
+
+    private VectorLayer CloudBase(LayerKind kind, float[]? values, string subtitle)
+    {
+        var layer = new VectorLayer { Title = kind.DisplayName, Subtitle = subtitle, Opacity = 0.7 };
+        if (values != null) AddFilledContours(layer, values, ColorScale.CloudBase);
+        else layer.Legend.Add(new LegendItem("#FFFFFF", "chybí data – aktualizujte předpověď"));
+        AddLegend(layer, ColorScale.CloudBase);
+        layer.Legend.Add(new LegendItem("#FFFFFF", "bez barvy: oblačnost pod 5/8"));
+        return layer;
     }
 
     private VectorLayer Clouds(LayerKind kind, float[]? values, string subtitle)
