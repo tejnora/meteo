@@ -137,12 +137,12 @@ export default function App() {
   // only the forecast value (crosshair: no position, aerodromes or airspaces); the last one stays while the next loads
   const [pointerValue, setPointerValue] = useState('');
   const [aerodromeText, setAerodromeText] = useState('');
-  // crosshair: the same, short – names only, on one line
+  // crosshair: the same, short – names (aerodromes with their runways, airspaces with their frequencies), on one line
   const [placeText, setPlaceText] = useState('');
   const onPointer = useCallback((p: LngLat | null, ad: AerodromeProps | null, spaces: AirspaceProps[], tp: TurnpointProps | null) => {
     setPointer(p);
     setAerodromeText([tp ? describeTurnpoint(tp) : '', ad ? describeAerodrome(ad) : '', describeAirspaces(spaces)].filter(Boolean).join('\n'));
-    setPlaceText([tp ? `▲ ${tp.name}` : '', ad ? `✈ ${ad.icao} ${ad.name}` : '', ...spaces.map((a) => `▱ ${a.name.replace(/\s+1[1-3]\d[.,]\d{1,3}\b/g, '')}`)].filter(Boolean).join(' · '));
+    setPlaceText([tp ? `▲ ${tp.name}` : '', ad ? `✈ ${ad.icao} ${ad.name}${ad.runways ? ` RWY ${ad.runways}` : ''}` : '', ...spaces.map((a) => `▱ ${a.name}`)].filter(Boolean).join(' · '));
   }, []);
   const pointAbort = useRef<AbortController | null>(null);
   useEffect(() => {
