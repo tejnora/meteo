@@ -13,7 +13,7 @@ import { useCollapsedGroups } from './useCollapsedGroups';
 import { useLegendOpen } from './useLegendOpen';
 import { useLayerTree } from './useLayerTree';
 import SidePanel, { type DisplayOptions } from './components/SidePanel';
-import { HourArrows, Legend, LegendButton, PointerInfo, TitleBox } from './components/MapOverlays';
+import { Crosshair, CrosshairInfo, HourArrows, Legend, LegendButton, PointerInfo, TitleBox } from './components/MapOverlays';
 import StatusBar from './components/StatusBar';
 import RoutePanel from './components/RoutePanel';
 import { useRoute } from './route/useRoute';
@@ -32,6 +32,8 @@ function formatPos(p: LngLat) {
 export default function App() {
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('md'));
+  // touch screen without a mouse: no cursor to point with – a crosshair in the middle of the map instead (as on Windy)
+  const crosshair = useMediaQuery('(hover: none)');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const legend = useLegendOpen(wide);
   const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true, showAerodromes: true, showAirspaces: true, showTurnpoints: true, showMapPoints: true });
@@ -127,7 +129,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [selection, tree, planning, route]);
 
-  // value under the cursor: the position at once, the forecast value after a short pause (debounced request)
+  // value under the cursor (or the crosshair): the position at once, the forecast value after a short pause (debounced request)
   const [pointer, setPointer] = useState<LngLat | null>(null);
   const [pointerText, setPointerText] = useState('');
   const [aerodromeText, setAerodromeText] = useState('');
@@ -230,6 +232,7 @@ export default function App() {
             onRouteEnd={route.finish}
             onRouteMove={route.move}
             onRouteInsert={route.insert}
+            crosshair={crosshair}
           />
           </Suspense>
           {(layer.isFetching || baseMap.isLoading) && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0 }} />}
@@ -244,8 +247,16 @@ export default function App() {
               onStep={selection.step}
             />
           )}
-          <PointerInfo text={aerodromeText ? `${pointerText}
+          {crosshair ? (
+            <>
+              <Crosshair />
+              <CrosshairInfo text={aerodromeText ? `${pointerText.replace('   ·   ', '\n')}
+${aerodromeText}` : pointerText.replace('   ·   ', '\n')} />
+            </>
+          ) : (
+            <PointerInfo text={aerodromeText ? `${pointerText}
 ${aerodromeText}` : pointerText} />
+          )}
           {!wide && (
             <Fab size="medium" color="primary" aria-label="Nastavení" onClick={() => setDrawerOpen(true)} sx={{ position: 'absolute', right: 12, top: 12 }}>
               <MenuIcon />

@@ -27,6 +27,7 @@ public sealed class LayerBuilder
         LayerType.CloudLow => Clouds(kind, hour.Get(FieldNames.CloudLow), subtitle),
         LayerType.CloudMid => Clouds(kind, hour.Get(FieldNames.CloudMid), subtitle),
         LayerType.CloudHigh => Clouds(kind, hour.Get(FieldNames.CloudHigh), subtitle),
+        LayerType.CloudTotal => Clouds(kind, TotalCloud(hour), subtitle),
         LayerType.Showers => Showers(kind, hour, subtitle),
         LayerType.Wind => Wind(kind, hour, subtitle),
         LayerType.Temperature2m => Temperature(kind, hour.Get(FieldNames.Temperature2m), subtitle),
@@ -34,6 +35,31 @@ public sealed class LayerBuilder
         LayerType.SoilMoisture => SoilMoisture(kind, hour.Get(FieldNames.SoilMoisture), subtitle),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
+
+    /// <summary>
+    /// Total cloud cover (%) from the low, middle and high cloud of the model: the levels overlap at random,
+    /// 1 − (1 − L)(1 − M)(1 − H) – as ICON combines cloud layers that are not adjacent. A missing level counts as clear.
+    /// </summary>
+    public static float[]? TotalCloud(ForecastHour hour)
+    {
+        float[]?[] levels = [hour.Get(FieldNames.CloudLow), hour.Get(FieldNames.CloudMid), hour.Get(FieldNames.CloudHigh)];
+        var any = levels.FirstOrDefault(l => l != null);
+        if (any is null) return null;
+        var total = new float[any.Length];
+        for (int k = 0; k < total.Length; k++)
+        {
+            double clear = 1;
+            bool known = false;
+            foreach (var l in levels)
+            {
+                if (l is null || !float.IsFinite(l[k])) continue;
+                known = true;
+                clear *= 1 - Math.Clamp(l[k], 0, 100) / 100.0;
+            }
+            total[k] = known ? (float)(100 * (1 - clear)) : float.NaN;
+        }
+        return total;
+    }
 
     private VectorLayer Clouds(LayerKind kind, float[]? values, string subtitle)
     {

@@ -97,7 +97,7 @@ public sealed class ForecastService : IDisposable
         .Concat(new[]
         {
             new LayerKind(LayerType.SolarRadiation), new LayerKind(LayerType.SolarDaily),
-            LayerKind.CloudLow, LayerKind.CloudMid, LayerKind.CloudHigh, LayerKind.Showers, LayerKind.PrecipPast, LayerKind.SoilMoisture, LayerKind.Temperature2m, LayerKind.Wind(0),
+            LayerKind.CloudTotal, LayerKind.CloudLow, LayerKind.CloudMid, LayerKind.CloudHigh, LayerKind.Showers, LayerKind.PrecipPast, LayerKind.SoilMoisture, LayerKind.Temperature2m, LayerKind.Wind(0),
         })
         .Concat((Current?.WindHeights ?? Options.WindHeights).Select(LayerKind.Wind))
         .ToList();
@@ -220,6 +220,13 @@ public sealed class ForecastService : IDisposable
             case LayerType.CloudLow: return Field(FieldNames.CloudLow, v => $"{v:0} %");
             case LayerType.CloudMid: return Field(FieldNames.CloudMid, v => $"{v:0} %");
             case LayerType.CloudHigh: return Field(FieldNames.CloudHigh, v => $"{v:0} %");
+            case LayerType.CloudTotal:
+            {
+                if (Vector.LayerBuilder.TotalCloud(hour) is not { } total || !float.IsFinite(total[k])) return null;
+                var parts = new[] { ("nízká", FieldNames.CloudLow), ("střední", FieldNames.CloudMid), ("vysoká", FieldNames.CloudHigh) }
+                    .Select(p => Field(p.Item2, v => $"{p.Item1} {v:0} %")).Where(p => p != null);
+                return $"celkem {total[k]:0} % ({string.Join(", ", parts)})";
+            }
             case LayerType.Temperature2m: return Field(FieldNames.Temperature2m, v => $"{v:0.0} °C");
             case LayerType.PrecipPast:
             {

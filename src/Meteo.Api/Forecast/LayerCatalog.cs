@@ -26,6 +26,7 @@ public static class LayerCatalog
     /// <summary>Same menu as the WPF viewer.</summary>
     public static (string Name, string Group) Describe(LayerKind k) => k.Type switch
     {
+        LayerType.CloudTotal => ("Celková", "Oblačnost"),
         LayerType.CloudLow => ("Nízká", "Oblačnost"),
         LayerType.CloudMid => ("Střední", "Oblačnost"),
         LayerType.CloudHigh => ("Vysoká", "Oblačnost"),

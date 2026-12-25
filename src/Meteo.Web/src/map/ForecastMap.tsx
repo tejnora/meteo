@@ -33,13 +33,13 @@ export interface ForecastMapProps {
   /** Airspace outlines (GeoJSON polygons from the administration), over the forecast and below the aerodromes. */
   airspaces: FeatureCollection | null;
   showAirspaces: boolean;
-  /** Cursor position, the aerodrome under it (if any) and the airspaces it lies in. */
   /** Turn points from the administration (GeoJSON points), on top of everything. */
   turnpoints: FeatureCollection | null;
   showTurnpoints: boolean;
   /** General turn points from the administration (second .cup file), on every layer; thinned when zoomed out. */
   mapPoints: FeatureCollection | null;
   showMapPoints: boolean;
+  /** Cursor position, the aerodrome under it (if any) and the airspaces it lies in. */
   onPointer: (pos: LngLat | null, aerodrome: AerodromeProps | null, airspaces: AirspaceProps[], turnpoint: TurnpointProps | null) => void;
   /** Click (tap) on an aerodrome symbol: its meteogram. */
   onAerodromeClick: (aerodrome: AerodromeProps) => void;
@@ -57,6 +57,8 @@ export interface ForecastMapProps {
   onRouteMove: (index: number, point: RoutePoint) => void;
   /** The length label of a leg dragged onto an aerodrome or turn point: inserted before the index. */
   onRouteInsert: (index: number, point: RoutePoint) => void;
+  /** Touch screen without a mouse: the readout is about the centre of the map (a crosshair there), not the cursor. */
+  crosshair: boolean;
 }
 
 const ROUTE_COLOR = '#202124';
@@ -311,7 +313,7 @@ function setData(map: MlMap, source: string, data: FeatureCollection) {
 
 export default function ForecastMap({
   baseMap, layer, bounds, innerBounds, showRelief, showBorders, showArrows, aerodromes, showAerodromes, airspaces, showAirspaces, turnpoints, showTurnpoints, mapPoints, showMapPoints, onPointer, onAerodromeClick,
-  planning, route, routeDrawing, onRoutePoint, onRouteEnd, onRouteMove, onRouteInsert,
+  planning, route, routeDrawing, onRoutePoint, onRouteEnd, onRouteMove, onRouteInsert, crosshair,
 }: ForecastMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
@@ -327,6 +329,10 @@ export default function ForecastMap({
   const mapPointNames = useRef(new Map<string, string>());
   const layerRef = useRef<LayerData | null>(layer);
   layerRef.current = layer;
+  const crosshairRef = useRef(crosshair);
+  crosshairRef.current = crosshair;
+  /** Reports what lies under the crosshair (set up with the map; null until then). */
+  const updateCrosshair = useRef<(() => void) | null>(null);
 
   // ---- create the map once ----
   useEffect(() => {
@@ -483,9 +489,38 @@ export default function ForecastMap({
       const planning = planRef.current.planning;
       // an aerodrome opens its meteogram; while planning, every point that can be added to the route or dragged
       map.getCanvas().style.cursor = (planning ? routeIndexAt(e.point) != null || legAt(e.point) != null || routePointAt(e.point) : ad) ? 'pointer' : '';
-      onPointerRef.current(e.lngLat, ad, airspacesAt(e.point), turnpointAt(e.point));
+      if (!crosshairRef.current) onPointerRef.current(e.lngLat, ad, airspacesAt(e.point), turnpointAt(e.point));
       drawRubber(e.point, e.lngLat);
     });
+    // crosshair (touch screen): the centre of the map; reported while the map moves and once the data under it are
+    // drawn (aerodromes, airspaces), only when something changed – each report asks the server for the forecast value
+    let lastCentre = '';
+    const reportCentre = () => {
+      if (!crosshairRef.current) return;
+      const { clientWidth: w, clientHeight: h } = map.getContainer();
+      if (!w || !h) return;
+      const p = { x: w / 2, y: h / 2 };
+      const pos = map.unproject([p.x, p.y]);
+      const ad = aerodromeAt(p);
+      const spaces = airspacesAt(p);
+      const tp = turnpointAt(p);
+      const key = [pos.lng.toFixed(4), pos.lat.toFixed(4), ad?.icao, tp?.name, ...spaces.map((a) => a.name)].join('|');
+      if (key === lastCentre) return;
+      lastCentre = key;
+      onPointerRef.current(pos, ad, spaces, tp);
+    };
+    updateCrosshair.current = () => {
+      lastCentre = '';
+      if (crosshairRef.current) reportCentre();
+      else onPointerRef.current(null, null, [], null);
+    };
+    // while panning at most every 100 ms (each report re-renders the app), then at once when the map stops
+    let centreTimer = 0;
+    map.on('move', () => {
+      if (!centreTimer) centreTimer = window.setTimeout(() => { centreTimer = 0; reportCentre(); }, 100);
+    });
+    map.on('moveend', reportCentre);
+    map.on('idle', reportCentre);
     // touch (phone): taps with a larger reach of the finger, and dragging handled here – the click the browser makes
     // up after a tap is ignored
     const TOUCH_PX = 22;
@@ -544,7 +579,7 @@ export default function ForecastMap({
         drag.target = null;
         endDrag();
       }
-      onPointerRef.current(null, null, [], null);
+      if (!crosshairRef.current) onPointerRef.current(null, null, [], null);
       drawRubber(null, null);
     });
     // arrows and symbol density depend on the zoom
@@ -555,10 +590,16 @@ export default function ForecastMap({
     });
 
     return () => {
+      window.clearTimeout(centreTimer);
       map.remove();
       mapRef.current = null;
     };
   }, []);
+
+  // ---- crosshair switched on or off (e.g. a mouse plugged into a tablet) ----
+  useEffect(() => {
+    if (ready) updateCrosshair.current?.();
+  }, [crosshair, ready]);
 
   // ---- extent ----
   const boundsKey = bounds?.join(',');

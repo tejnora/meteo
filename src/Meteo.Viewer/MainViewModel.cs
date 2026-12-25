@@ -295,6 +295,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private static LayerItem ToItem(LayerKind k) => k.Type switch
     {
+        LayerType.CloudTotal => new(k, "Celková", "Oblačnost"),
         LayerType.CloudLow => new(k, "Nízká", "Oblačnost"),
         LayerType.CloudMid => new(k, "Střední", "Oblačnost"),
         LayerType.CloudHigh => new(k, "Vysoká", "Oblačnost"),

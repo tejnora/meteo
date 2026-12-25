@@ -11,6 +11,7 @@ public readonly record struct LayerKind(LayerType Type, int Height = 0)
     public static LayerKind CloudLow => new(LayerType.CloudLow);
     public static LayerKind CloudMid => new(LayerType.CloudMid);
     public static LayerKind CloudHigh => new(LayerType.CloudHigh);
+    public static LayerKind CloudTotal => new(LayerType.CloudTotal);
     public static LayerKind Showers => new(LayerType.Showers);
     public static LayerKind Wind(int heightAmsl = 0) => new(LayerType.Wind, heightAmsl);
     public static LayerKind Temperature2m => new(LayerType.Temperature2m);
@@ -28,6 +29,7 @@ public readonly record struct LayerKind(LayerType Type, int Height = 0)
         LayerType.CloudLow => "Nízká oblačnost",
         LayerType.CloudMid => "Střední oblačnost",
         LayerType.CloudHigh => "Vysoká oblačnost",
+        LayerType.CloudTotal => "Celková oblačnost (nízká, střední i vysoká)",
         LayerType.Showers => "Srážky, přeháňky a bouřky",
         LayerType.Wind => Height == 0 ? "Vítr 10 m nad zemí" : $"Vítr {Height} m n. m.",
         LayerType.Temperature2m => "Teplota 2 m nad zemí",
@@ -50,7 +52,10 @@ public readonly record struct LayerKind(LayerType Type, int Height = 0)
 
 public enum LayerType
 {
-    CloudLow, CloudMid, CloudHigh, Showers, Wind, Temperature2m,
+    CloudLow, CloudMid, CloudHigh,
+    /// <summary>All cloud together: low, middle and high combined with random overlap of the levels.</summary>
+    CloudTotal,
+    Showers, Wind, Temperature2m,
     /// <summary>Rain of the last 48 h (24 h in the point value) – wet ground slows the start of thermals.</summary>
     PrecipPast,
     /// <summary>Soil moisture index of the top soil: the sun first evaporates the water before it heats the air.</summary>

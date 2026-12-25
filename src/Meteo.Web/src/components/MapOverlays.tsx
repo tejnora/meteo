@@ -90,6 +90,40 @@ export function PointerInfo({ text }: { text: string }) {
   );
 }
 
+/** Crosshair in the middle of the map (touch screens): the readout below it is about the point under it. */
+export function Crosshair() {
+  const arm = (d: string) => (
+    <>
+      <path d={d} stroke="rgba(255,255,255,0.9)" strokeWidth={4} strokeLinecap="round" />
+      <path d={d} stroke="#202124" strokeWidth={1.6} strokeLinecap="round" />
+    </>
+  );
+  return (
+    <Box
+      component="svg" viewBox="-20 -20 40 40" aria-hidden
+      sx={{ position: 'absolute', left: '50%', top: '50%', width: 40, height: 40, transform: 'translate(-50%, -50%)', pointerEvents: 'none' }}
+    >
+      {arm('M -16 0 H -5 M 5 0 H 16 M 0 -16 V -5 M 0 5 V 16')}
+      <circle r={1.6} fill="#202124" stroke="rgba(255,255,255,0.9)" strokeWidth={1} />
+    </Box>
+  );
+}
+
+/** Readout of the point under the crosshair, just below it (clear of the hour arrows at the edges). */
+export function CrosshairInfo({ text }: { text: string }) {
+  if (!text) return null;
+  return (
+    <Paper
+      elevation={2}
+      sx={{ ...overlay, top: 'calc(50% + 26px)', left: '50%', transform: 'translateX(-50%)', width: 'max-content', maxWidth: 'calc(100% - 112px)', px: 1, py: 0.5 }}
+    >
+      <Typography variant="body2" sx={{ fontFamily: 'Consolas, "Roboto Mono", monospace', fontSize: 11.5, lineHeight: 1.35, whiteSpace: 'pre-wrap' }}>
+        {text}
+      </Typography>
+    </Paper>
+  );
+}
+
 const arrowSx = {
   position: 'absolute',
   top: '50%',
