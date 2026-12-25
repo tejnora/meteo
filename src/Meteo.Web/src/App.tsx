@@ -34,6 +34,8 @@ export default function App() {
   const wide = useMediaQuery(theme.breakpoints.up('md'));
   // touch screen without a mouse: no cursor to point with – a crosshair in the middle of the map instead (as on Windy)
   const crosshair = useMediaQuery('(hover: none)');
+  // height of the crosshair readout at the bottom of the map: the legend and its button stay above it
+  const [infoHeight, setInfoHeight] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const legend = useLegendOpen(wide);
   const [display, setDisplay] = useState<DisplayOptions>({ showRelief: true, showBorders: true, showArrows: true, showAerodromes: true, showAirspaces: true, showTurnpoints: true, showMapPoints: true });
@@ -132,6 +134,8 @@ export default function App() {
   // value under the cursor (or the crosshair): the position at once, the forecast value after a short pause (debounced request)
   const [pointer, setPointer] = useState<LngLat | null>(null);
   const [pointerText, setPointerText] = useState('');
+  // only the forecast value (crosshair: no position, aerodromes or airspaces); the last one stays while the next loads
+  const [pointerValue, setPointerValue] = useState('');
   const [aerodromeText, setAerodromeText] = useState('');
   const onPointer = useCallback((p: LngLat | null, ad: AerodromeProps | null, spaces: AirspaceProps[], tp: TurnpointProps | null) => {
     setPointer(p);
@@ -142,6 +146,7 @@ export default function App() {
     pointAbort.current?.abort();
     if (!pointer) {
       setPointerText('');
+      setPointerValue('');
       return;
     }
     const pos = formatPos(pointer);
@@ -151,7 +156,10 @@ export default function App() {
     pointAbort.current = ctrl;
     const timer = window.setTimeout(() => {
       fetchPoint(layerInfo.id, day.date, hour ?? day.hours[0] ?? 12, pointer.lat, pointer.lng, ctrl.signal)
-        .then((r) => setPointerText(r?.text ? `${pos}   ·   ${r.text}` : pos))
+        .then((r) => {
+          setPointerText(r?.text ? `${pos}   ·   ${r.text}` : pos);
+          setPointerValue(r?.text ?? '');
+        })
         .catch(() => {});
     }, 120);
     return () => {
@@ -238,8 +246,8 @@ export default function App() {
           {(layer.isFetching || baseMap.isLoading) && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0 }} />}
           <TitleBox layer={layerData} />
           {/* the legend is toggled by the "i" button (remembered in a cookie; closed on a phone by default) */}
-          {legend.open && <Legend layer={layerData} />}
-          {(layerData?.legend.length ?? 0) > 0 && <LegendButton open={legend.open} onToggle={legend.toggle} />}
+          {legend.open && <Legend layer={layerData} bottom={crosshair ? infoHeight : 0} />}
+          {(layerData?.legend.length ?? 0) > 0 && <LegendButton open={legend.open} onToggle={legend.toggle} bottom={crosshair ? infoHeight : 0} />}
           {!wide && day && !layerInfo?.daily && day.hours.length > 1 && (
             <HourArrows
               canBack={selection.hourIndex > 0}
@@ -250,8 +258,7 @@ export default function App() {
           {crosshair ? (
             <>
               <Crosshair />
-              <CrosshairInfo text={aerodromeText ? `${pointerText.replace('   ·   ', '\n')}
-${aerodromeText}` : pointerText.replace('   ·   ', '\n')} />
+              <CrosshairInfo onHeight={setInfoHeight} text={pointerValue} />
             </>
           ) : (
             <PointerInfo text={aerodromeText ? `${pointerText}

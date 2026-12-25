@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Box, IconButton, Paper, Typography } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
@@ -31,14 +32,15 @@ export function TitleBox({ layer }: { layer: LayerData | null }) {
   );
 }
 
-export function Legend({ layer }: { layer: LayerData | null }) {
+/** bottom = space taken at the bottom of the map by the crosshair readout (px). */
+export function Legend({ layer, bottom = 0 }: { layer: LayerData | null; bottom?: number }) {
   const items = layer?.legend ?? [];
   if (items.length === 0) return null;
   return (
     <Paper
       elevation={2}
       // on a phone only the lower half, so that it does not cover the hour arrows in the middle of the edges
-      sx={{ ...overlay, right: 12, bottom: 48, maxWidth: 340, maxHeight: { xs: 'calc(50% - 90px)', md: '60%' }, overflowY: 'auto' }}
+      sx={{ ...overlay, right: 12, bottom: 48 + bottom, maxWidth: 340, maxHeight: { xs: `max(80px, calc(50% - ${90 + bottom}px))`, md: '60%' }, overflowY: 'auto' }}
     >
       {items.map((l, i) => (
         <Box key={i} sx={{ display: 'flex', alignItems: 'center', gap: 0.75, my: 0.25 }}>
@@ -58,7 +60,7 @@ export function Legend({ layer }: { layer: LayerData | null }) {
 }
 
 /** The "i" button in the bottom right corner of the map that shows or hides the legend. */
-export function LegendButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+export function LegendButton({ open, onToggle, bottom = 0 }: { open: boolean; onToggle: () => void; bottom?: number }) {
   return (
     <IconButton
       size="small"
@@ -67,7 +69,7 @@ export function LegendButton({ open, onToggle }: { open: boolean; onToggle: () =
       title={open ? 'Skrýt legendu' : 'Zobrazit legendu'}
       onClick={onToggle}
       sx={{
-        position: 'absolute', right: 12, bottom: 10, width: 30, height: 30,
+        position: 'absolute', right: 12, bottom: 10 + bottom, width: 30, height: 30,
         bgcolor: open ? 'primary.main' : 'rgba(255,255,255,0.9)',
         color: open ? 'primary.contrastText' : 'rgba(0,0,0,0.75)',
         boxShadow: 2,
@@ -109,13 +111,33 @@ export function Crosshair() {
   );
 }
 
-/** Readout of the point under the crosshair, just below it (clear of the hour arrows at the edges). */
-export function CrosshairInfo({ text }: { text: string }) {
+/**
+ * Readout of the point under the crosshair: a bar across the bottom of the map. Its height (0 when hidden) is reported,
+ * so that the legend and its button move up above it.
+ */
+export function CrosshairInfo({ text, onHeight }: { text: string; onHeight: (px: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) {
+      onHeight(0);
+      return;
+    }
+    const ro = new ResizeObserver(() => onHeight(el.offsetHeight));
+    ro.observe(el);
+    onHeight(el.offsetHeight);
+    return () => {
+      ro.disconnect();
+      onHeight(0);
+    };
+  }, [!text, onHeight]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!text) return null;
   return (
     <Paper
-      elevation={2}
-      sx={{ ...overlay, top: 'calc(50% + 26px)', left: '50%', transform: 'translateX(-50%)', width: 'max-content', maxWidth: 'calc(100% - 112px)', px: 1, py: 0.5 }}
+      ref={ref}
+      elevation={0}
+      square
+      sx={{ ...overlay, left: 0, right: 0, bottom: 0, maxWidth: 'none', px: 1.5, py: 0.75, borderTop: 1, borderColor: 'divider' }}
     >
       <Typography variant="body2" sx={{ fontFamily: 'Consolas, "Roboto Mono", monospace', fontSize: 11.5, lineHeight: 1.35, whiteSpace: 'pre-wrap' }}>
         {text}
